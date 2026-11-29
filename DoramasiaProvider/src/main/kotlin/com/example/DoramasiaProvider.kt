@@ -92,14 +92,14 @@ query EpisodesPagination(${'$'}page: Int!, ${'$'}serie_id: ID!, ${'$'}season_num
 """
         private const val Q_EPISODE_LINKS = """
 query EpisodeLinksOnline(${'$'}episode_id: ID!) {
-  getEpisodeLinks(id: ${'$'}_episode_id, app: "com.asiapp.doramasgo") {
+  getEpisodeLinks(id: ${'$'}episode_id, app: "com.asiapp.doramasgo") {
     links_online { server lang link _id is_recommended }
   }
 }
 """
         private const val Q_MOVIE_LINKS = """
 query MovieLinks(${'$'}movie_id: ID!) {
-  getMovieLinks(id: ${'$'}_movie_id, app: "com.asiapp.doramasgo") {
+  getMovieLinks(id: ${'$'}movie_id, app: "com.asiapp.doramasgo") {
     links_online { server lang link page is_recommended }
   }
 }
@@ -379,7 +379,7 @@ query MovieLinks(${'$'}movie_id: ID!) {
             Log.w(TAG, "loadLinks: datos invalidos")
             return false
         }
-        
+
         val targetId = info.episodeId ?: info.id ?: info.loadedId
         Log.d(TAG, "loadLinks data=$data targetId=$targetId movie=${info.movie}")
         val links = if (!targetId.isNullOrBlank()) {
