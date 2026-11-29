@@ -4708,3 +4708,87 @@ El usuario aporto `MoviePlus.arm64-v8a.apk` (122934491 B, v17.5). Extraidos 13 `
 **Estado**: versiones a **23** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente). Verificado con `kotlinc` suelto (jvm-target 11): 0 errores de suspension/scope; los unicos mensajes restantes son por el classpath de OkHttp incompleto en esa verificacion aislada (`FormBody`/`Headers`), preexistentes en el modulo. **No compilado con Gradle por regla del repo.** Comando: `.\\gradlew.bat :MhdflixProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: instalar v23 y probar el episodio. Esperado en `adb logcat -s Mhdflix-Links:V MhdflixVoe:V`: `[Voe] ALTCHA resuelto en N intentos` -> `POST solucion -> code=200 gate=false` -> `Found M3U8/MP4` -> `VOE directo OK`; `[SW] fetch len=...` -> `SW-Web HTML len=...` -> `StreamWish directo OK`; y `[VH-Pro] probe hls4 redirect -> 200` con `emit hls4` apuntando al CDN final. El hls2 que se congela es throttle del CDN (veredicto previo de PlusHD/UniqueStream), no se arregla desde el plugin: el cambio busca que hls4 quede como alternativa reproducible.
+
+## OkruProvider — diagnóstico póster en favoritos (27 Nov 2026)
+**Log del usuario**: `PluginManager ... OkruProvider.cs3, version=4` — tiene instalada la **v4 del repo `Uriolivei7/Ranita/master/plugins/`**, mientras `plugins.json` del repo beta ofrece **v8** desde `Uriolivei7/beta/builds/`. Los fixes v5-v8 (incluida la persistencia de pósters) **nunca se instalaron**: está usando un repo distinto. El log confirma que `load()` funciona: `poster=available defaultOgImage=false`.
+**Causa real comprobada desde PC**: la API de búsqueda devuelve `thumbnail.big/small = https://iv.okcdn.ru/videoPreview?id=<ID>` (**400** sin parámetros), mientras el `og:image` de la ficha es `https://iv.okcdn.ru/i?r=<token>&fn=external_8` (**200**, ~105 KB). Las URLs de miniatura de OK.ru son tokens firmados que caducan; CloudStream guarda la URL en el favorito en el momento de agregarlo y no la refresca al abrir favoritos. Por eso al día siguiente falla y solo se recupera al entrar al video (load obtiene un token fresco) y volver a agregar. La persistencia en SharedPreferences de v8 guarda la MISMA URL firmada, así que por sí sola no resuelve la caducidad.
+**Estado**: sin cambios de código. Pendiente de decidir con el usuario: (1) instalar la v8 del repo beta (necesario para tener cualquier fix), y (2) si se quiere, cambiar `search()`/`getMainPage()` para persistir y preferir el `og:image` de la ficha en vez de `videoPreview` (coste: un fetch extra por tarjeta).
+
+### CloudflareKiller / WebViewResolver descartados para MoviePlus (28 Nov 2026)
+El usuario pregunto si `CloudflareKiller` o `WebViewResolver` resolverian el 403 de `api.appsxploit.dev`. **No aplican**:
+- El cuerpo del 403 es una pagina estatica `Attention Required! | Cloudflare` / `Sorry, you have been blocked` con `CF-RAY`, **sin** `cf-chl`, `challenge-platform`, `turnstile`, `hcaptcha` ni `Just a moment`. Es un bloqueo duro de WAF (tipo 1020), no un challenge JS: CloudflareKiller no tiene nada que resolver.
+- **Probado con Chromium real (Edge headless por CDP)** desde el mismo PC: `POST /v2/client/challenge` con UA/stack de navegador -> **403, 4550 bytes, text/html**, identico a curl/OkHttp. WebViewResolver no cambiaria el resultado: el bloqueo no depende solo de la huella TLS de OkHttp.
+- Ademas, aunque la capa WAF pasara, `/v2` esta retirado (`legacy_client_access_retired`), `/v3` exige `invalid_security_payload` (atestacion nativa de la APK v17.5) y `/v1/security/challenge` exige `hybrid_admission_required`. Ninguno de los dos mecanismos genera esa atestacion.
+**Estado**: sin cambios de codigo. Script de verificacion: `%TEMP%\\opencode\\cdp_movieplus.js` (Edge CDP + fetch same-origin a api.appsxploit.dev).
+
+## DoramasflixProvider — API 502 roto el parser (29 Nov 2026 v7)
+
+**Sintoma (usuario)**: crash con `Unrecognized token 'error': was expecting (JSON String, ...)` en `AppUtils.kt 55` / `Doramasflix Provider.kt 382`.
+**Causa verificada desde el PC**: `POST https://doraflix.fluxcedene.net/api/gql` devuelve **HTTP 502** con cuerpo `error code: 502` (16 bytes, `text/plain`). El provider usaba `.parsed<MainDoramas>()` en todas las llamadas, que manda el cuerpo directo a Jackson sin validar estado ni contenido -> excepcion. No es un bug del provider: el API del sitio esta caido; el bug es que la respuesta no se maneja.
+
+**Fix (v7)**:
+1. Nuevo helper `postGql(body)` con UA/Origin/Referer y `timeout = 20L`: valida `code == 200` y que el cuerpo empiece con `{`; si no, loguea `API HTTP <code> sin JSON: ...` y devuelve `null`. Usa `tryParseJson` (no lanza) en vez de `parsed`.
+2. `getMainPage`, `search`, `load` y `loadLinks` usan el helper con `orEmpty()` / `?: return null`, eliminando los `!!` que causaban NPE. Si no hay datos, `getMainPage` devuelve `null` con log en vez de crashear.
+3. `loadSourceNameExtractor`: eliminado `CoroutineScope(IO).launch { callback(...) }` (emision desacoplada, mismo anti-patron de PlusHD/SeriesKao). Los links se acumulan y se emiten desde el cuerpo suspend; `newExtractorLink` es suspend.
+
+**Estado**: versiones a **7** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente). Verificado con `kotlinc` suelto (jvm-target 11): 0 errores de nullabilidad/suspend; los unicos restantes son del classpath de OkHttp incompleto en esa verificacion aislada, preexistentes en el modulo. **No compilado con Gradle por regla del repo.** Comando: `.\\gradlew.bat :DoramasflixProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: el API sigue en 502, asi que con v7 **no habra catalogo ni links mientras el servidor este caido** — pero ya no crashea: en logcat (`adb logcat -s DoramasFlix:V`) debe verse `API HTTP 502 sin JSON: error code: 502` y las pantallas quedan vacias/vacias con log, sin stack trace de Jackson. Cuando el API vuelva, home/search/load/loadLinks funcionan con el mismo codigo de siempre.
+
+### Origen del 502 de Doramasflix (29 Nov 2026)
+- `POST https://doraflix.fluxcedene.net/api/gql` -> **502** con `server: cloudflare` y `CF-RAY: ...-MIA`. Es un error de **up/origen** (Cloudflare no puede contactar al servidor de origen), no un bloqueo WAF al cliente (que seria 403).
+- `doramasflix.co` **no resuelve DNS** desde el PC (dominio principal del provider, muerto).
+- `www.comamosramen.com` (otro dominio en el codigo) si resuelve y da 200, pero sirve una pagina `Redirecting...` con challenge JS que ni Chromium headless (CDP) logra pasar.
+- **No hay evidencia de cambio de API**: el unico endpoint conocido sigue siendo `doraflix.fluxcedene.net/api/gql`. Sin VPN no se puede confirmar si hay geo-bloqueo por pais; el 502 observado es de origen, no del cliente.
+- Si el sitio vuelve con otro dominio/endpoint, hay que actualizar `doraflixapi` / `mainUrl` con la URL real. Logs de verificacion: `%TEMP%\\opencode\\cdp_doramas.js`, `doramas_gql_h.txt`.
+
+### CAMBIO DE API en Doramasflix (29 Nov 2026) — Next.js Server Actions
+El usuario capturo con VPN el request real del sitio: `POST https://doramasflix.co/` con headers `next-action: 4039715f62f8de021b77b6fc8f6538794bc996441d` y `next-router-state-tree: [...locale/es...]`, `accept: text/x-component`, body `[5]`.
+**Esto corrige el diagnostico anterior**: el sitio YA NO usa el GraphQL `https://doraflix.fluxcedene.net/api/gql` que tiene el provider (ese host da 502 de origen). Ahora usa **Server Actions de Next.js en el mismo dominio** `doramasflix.co`, con respuestas en formato RSC (`text/x-component`), no JSON.
+Sin VPN `doramasflix.co` no resuelve / no conecta (000), asi que no se pudo ejecutar el curl desde el PC ni ver el body.
+**Pendiente para reescribir el provider**: que el usuario pase (1) el body de respuesta de ese curl (RSC, aunque sea un recorte), y (2) los valores de `next-action` que aparecen en DevTools/Network al hacer home, search, abrir un dorama y abrir un episodio. Con eso se pueden mapear las acciones y extraer los datos del payload RSC. Hasta entonces no se puede inventar el protocolo nuevo: el fix v7 solo evita el crash del parser sobre el GraphQL caido.
+
+### Next.js Server Actions de Doramasflix — mapa parcial (29 Nov 2026)
+El usuario capturo (con VPN) los requests reales al abrir `/doramas/goblin`. IDs de accion y argumentos:
+- `next-action: 40102c86e6f25d3a736ac5addb3f6ac2aa488ee40c` — detalle del dorama; body `[{"id":"<mongoId>","userId":"$undefined"}]` (id real observado `5f2c3daaca7ff72d546e4982`).
+- `next-action: 4078a49b5d8c75c134bc285deea47db940d729f072` — episodios por temporada; body `[{"serie_id":"<mongoId>","season_number":1,"page":1,"limit":20,"sort":"NUMBER_ASC","excludedLabelSlugs":"$undefined","brandHost":"doramasflix.co"}]`.
+- `GET /temporadas/{slug}-{N}?_rsc=<hash>` con `rsc: 1`, `next-router-prefetch: 1`, `next-router-segment-prefetch: /_tree` o `/_head`, `next-url: /es/doramas/{slug}` — datos de temporada (RSC).
+- `GET /capitulos/{slug}-{S}x{E}?_rsc=<hash>` con los mismos headers RSC — detalle del episodio / servidores.
+- `next-action: 4039715f62f8de021b77b6fc8f6538794bc996441d` con body `[5]` — vista previa capturada antes (probablemente home/paginacion; falta confirmar).
+**Falta**: (1) el `next-action` de busqueda y su body con una query, y (2) los BODIES de respuesta (RSC `text/x-component`) de detalle, episodios y capitulo. Sin esos bodies no se puede disenar el parser del payload RSC.
+**SEGURIDAD**: el usuario pego el valor completo de la cookie `cf_clearance` en el chat. Es un secreto de sesion: NO debe volver a pegarse ni guardarse en archivos/logs. Recomendar limpiar cookies del sitio / renovar sesion. En los logs del provider solo imprimir NOMBRES de cookie y longitud/presencia, nunca valores.
+**Estado**: sin cambios de codigo todavia (v7 del provider sigue apuntando al GraphQL caido).
+
+### Formato RSC confirmado en las respuestas de Doramasflix (29 Nov 2026)
+El usuario pego las respuestas: son **Next.js Flight (RSC)**, no JSON puro. Formato de lineas:
+- `0:{"a":"$@1","f":"","q":"","i":false,"b":"<buildId>"}`
+- `1:{JSON con los datos}`  <- ahi esta el payload util
+- `:HL["/_next/static/...","style"]` etc. (ignorar)
+- Al final `0:{"tree":{...},"staleTime":300,"buildId":"..."}` (router state; ignorar)
+**Accion de episodios (`4078a49b...`) ya resuelta**: `1:{"items":[{"_id","slug","name","name_es","serie_id","still_path","episode_number","season_number","air_date","overview","count_links","__typename":"Episode"}],"count":16,"pageInfo":{"hasNextPage":false,...},"__typename":"PaginationEpisodeResponse"}`. El parseo sera: tomar la linea que empieza con `1:`, recortar hasta el final de esa linea y `tryParseJson`.
+**Prefetch `/temporadas/{slug}-{N}?_rsc=`**: solo devuelve el `tree` del router (sin datos de temporada).
+**Prefetch `/capitulos/{slug}-SxE?_rsc=`**: devuelve `1:{"_id",...,"__typename":"Episode"}` (solo el episodio, SIN `links_online`).
+**Falta todavia**: (1) respuesta de la accion de DETALLE `40102c86...` (titulo, poster, generos, temporadas), (2) respuesta del GET NORMAL de `/capitulos/{slug}-SxE` (sin `next-router-prefetch`) que debe traer los servidores/links, (3) `next-action` + body de BUSQUEDA y de HOME.
+**Caveat**: el sitio solo responde con VPN en el pais del usuario; el provider nuevo exigira VPN activa en el dispositivo (o que se levante el geo-bloqueo).
+
+### Doramasflix: respuesta del capitulo y decodificacion de links (29 Nov 2026)
+El usuario pego el GET normal de `/capitulos/goblin-1x1?_rsc=<hash>` (headers `rsc: 1`, `next-router-state-tree`, `next-url: /es/doramas/{slug}`). El payload RSC util esta en la linea **`15:`**, un array `["$","$L19",null,{"episode":{...},"initialLinks":[...],"initialNextEpisode":{...}}]`.
+- `episode`: `_id`, `name`, `slug`, `season_number`, `episode_number`, `still_path`, `overview`, `serie_name`, `langs[]`, `count_links`, `status`, etc.
+- `initialLinks[]`: `{server, lang, link, _id, is_recommended, subtitles}` — `lang` es el code_flix (`13109` coreano/sub, `38` latino).
+- **Los links son JWT de `embedshortener.co/e/<JWT>`**: el claim `link` es **doble base64**. Verificado con Node: `YUhSMGNITTZMeTl3...` -> base64 -> `aHR0cHM6Ly9wcmltZWxvYWQuY28vZW1iZWQvSVl4cmpXSHR4U2Ux` -> base64 -> `https://primeload.co/embed/IYxrjWHtxSe1`. Se puede extraer la URL real SIN seguir redirects. El JWT lleva `iat`/`exp` (~48h).
+- Tambien aparecio `next-action: c09aac83c1264550f457471738d29a344bafbe8f70` con body `[{"problem_id":"<episodeId>"}]` (accion de reporte/problemas del episodio, no hace falta para links).
+**Ya cubierto**: episodios (accion `4078a49b...`, linea `1:`) y links del capitulo (GET RSC, linea `15:`).
+**Falta**: respuesta de DETALLE (`40102c86...`) y los `next-action` de HOME y BUSQUEDA con sus bodies.
+**SEGURIDAD**: el usuario volvio a pegar la cookie `cf_clearance` completa. No guardar ni reimprimir; solo nombres/longitud en logs.
+
+### Cierre Doramasflix (29 Nov 2026) — decision del usuario
+El usuario decidio **no continuar** con la reescritura a Server Actions porque el sitio solo responde con VPN en su pais. Va a buscar otro proveedor que no bloquee su IP. **Estado final**: DoramasflixProvider **v7** (no crashea; `postGql` valida HTTP/cuerpo antes de Jackson y usa `tryParseJson`). Con el API `doraflix.fluxcedene.net/api/gql` en 502, home/search/load/loadLinks devuelven vacio con log `API HTTP 502 sin JSON: error code: 502` en vez del stack trace de Jackson. El cambio de emision desacoplada en `loadSourceNameExtractor` queda aplicado para cuando el servicio vuelva.
+**No se reescribio a Server Actions**: se completo el mapeo (acciones `40102c86...` detalle, `4078a49b...` episodios, GET `/capitulos/...` linea `15:` con `initialLinks` y JWT de doble base64), pero faltan las respuestas de detalle, home y busqueda, y el sitio exige VPN. Si se retoma en otro momento, toda la evidencia esta en las secciones anteriores de este archivo y en los scripts `%TEMP%\\opencode\\cdp_doramas.js`, `doramas_jwt.js`.
+
+## DoramasflixProvider — mirror doramasia.com sin geo-bloqueo (29 Nov 2026 v8)
+El usuario encontro `https://doramasia.com/`: responde **200 sin VPN** desde el PC y al reproducir sale la marca de agua de Doramasflix. Es un **white-label de la misma app** (en los chunks JS aparece la config de marca `{name:"Doramasflix",url:"https://doramasflix.co",android:"com.asiapp.doramasgo"}` y la funcion que decide `https://<host>`).
+**API real descubierta en los chunks**: `https://user-api.seriesapi.co/graphql` (Apollo Client, `uri: eI.http`). Verificado: responde JSON; la introspeccion esta deshabilitada, pero los chunks contienen las queries. Operaciones: `PaginationDorama`, `PaginationMovie`, `SearchFullDoramas/SearchFullMovies`, `DetailDorama(id)/DetailMovie(id)`, `ListSeasons(filter:{serie_id})`, `EpisodesPagination(page,serie_id,season_number,limit,sort)`, `getEpisodeLinks(id,app)` y `getMovieLinks(id,app)`.
+**Tipos nuevos** (antes `FilterFindManyDoramaInput`/`SortFindManyDoramaInput`, ahora): `FilterDoramasInput`, `SortDorama`, `FilterMoviesInput`, `SortMovie`, `FilterSeasonInput`, `SortSeason`, `SortEpisode`.
+**Fix v8**: provider reescrito contra el mirror: `mainUrl=https://doramasia.com`, API `user-api.seriesapi.co/graphql`, helper `gql<T>` con validacion HTTP/cuerpo y `tryParseJson`, home/search/detalle/episodios/links por GraphQL. Los `links_online` vienen como JWT de `embedshortener.co/e/...` cuyo claim `link` es **doble base64**; `decodeEmbed()` extrae la URL real sin seguir redirects. `newExtractorLink` se emite desde el cuerpo suspend (no desde el callback).
+**Estado**: versiones a **8** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente). Verificado con `kotlinc` suelto (jvm-target 11): 0 errores de suspend/tipos propios; solo los del classpath de OkHttp incompleto de la verificacion aislada. **No compilado con Gradle por regla del repo.** Comando: `.\\gradlew.bat :DoramasflixProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v8 (sin VPN) y probar home, search, abrir un dorama (Goblin: 16 eps en T1) y reproducir un capitulo. Logs: `adb logcat -s DoramasFlix:V` -> `gql <op> HTTP 200`, `load <id> seasons=... episodes=...`, `loadLinks servidores=N found=true`. Si el mirror tambien empieza a bloquear la IP, se vuelve al caso anterior.
