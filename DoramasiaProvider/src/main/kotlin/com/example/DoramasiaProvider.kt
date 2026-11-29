@@ -114,6 +114,7 @@ query MovieLinks(${'$'}movie_id: ID!) {
     data class PageInfo(@JsonProperty("hasNextPage") val hasNextPage: Boolean? = null)
     data class Item(
         @JsonProperty("_id") val id: String? = null,
+        @JsonProperty("id") val loadedId: String? = null,
         @JsonProperty("slug") val slug: String? = null,
         @JsonProperty("name") val name: String? = null,
         @JsonProperty("name_es") val nameEs: String? = null,
@@ -273,7 +274,8 @@ query MovieLinks(${'$'}movie_id: ID!) {
             Log.w(TAG, "load: datos invalidos (parseJson devolvio null)")
             return null
         }
-        val id = meta.id
+        
+        val id = meta.loadedId ?: meta.id
         Log.d(TAG, "load parsed id=$id type=${meta.loadedType} isTV=${meta.loadedIsTv} slug=${meta.slug}")
         if (id.isNullOrBlank()) {
             Log.w(TAG, "load: sin id en los datos")
