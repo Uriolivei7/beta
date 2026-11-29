@@ -224,7 +224,8 @@ query MovieLinks(${'$'}movie_id: ID!) {
     private fun toCard(item: Item, isMovie: Boolean): SearchResponse? {
         val id = item.id ?: return null
         val title = item.nameEs?.takeIf { it.isNotBlank() } ?: item.name ?: return null
-        val type = if (isMovie || item.isTv != true) TvType.Movie else TvType.AsianDrama
+        
+        val type = if (isMovie) TvType.Movie else TvType.AsianDrama
         val data = mapOf(
             "id" to id,
             "slug" to (item.slug ?: ""),
