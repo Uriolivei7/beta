@@ -163,6 +163,8 @@ query MovieLinks(${'$'}movie_id: ID!) {
     data class MovieLinksData(@JsonProperty("getMovieLinks") val holder: LinkHolder? = null)
     data class LoadData(
         @JsonProperty("id") val id: String? = null,
+        @JsonProperty("_id") val loadedId: String? = null,
+        @JsonProperty("episode_id") val episodeId: String? = null,
         @JsonProperty("movie") val movie: Boolean? = null,
         @JsonProperty("slug") val slug: String? = null
     )
@@ -274,7 +276,7 @@ query MovieLinks(${'$'}movie_id: ID!) {
             Log.w(TAG, "load: datos invalidos (parseJson devolvio null)")
             return null
         }
-        
+
         val id = meta.loadedId ?: meta.id
         Log.d(TAG, "load parsed id=$id type=${meta.loadedType} isTV=${meta.loadedIsTv} slug=${meta.slug}")
         if (id.isNullOrBlank()) {
@@ -377,13 +379,16 @@ query MovieLinks(${'$'}movie_id: ID!) {
             Log.w(TAG, "loadLinks: datos invalidos")
             return false
         }
-        val links = if (!info.id.isNullOrBlank()) {
-            if (info.movie != true && info.id.length >= 20) {
+        
+        val targetId = info.episodeId ?: info.id ?: info.loadedId
+        Log.d(TAG, "loadLinks data=$data targetId=$targetId movie=${info.movie}")
+        val links = if (!targetId.isNullOrBlank()) {
+            if (info.movie != true && info.episodeId != null) {
                 gql<EpisodeLinksData>("EpisodeLinksOnline", Q_EPISODE_LINKS,
-                    mapOf("episode_id" to info.id))?.holder?.links.orEmpty()
+                    mapOf("episode_id" to targetId))?.holder?.links.orEmpty()
             } else {
                 gql<MovieLinksData>("MovieLinks", Q_MOVIE_LINKS,
-                    mapOf("movie_id" to info.id))?.holder?.links.orEmpty()
+                    mapOf("movie_id" to targetId))?.holder?.links.orEmpty()
             }
         } else emptyList()
 
