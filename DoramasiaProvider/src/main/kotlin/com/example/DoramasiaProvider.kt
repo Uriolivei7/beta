@@ -215,7 +215,9 @@ query MovieLinks(${'$'}movie_id: ID!) {
     }
 
     private fun poster(item: Item): String? {
-        val raw = item.poster.takeUnless { it.isNullOrBlank() } ?: item.posterPath
+        val raw = item.poster.takeUnless { it.isNullOrBlank() }
+            ?: item.posterPath.takeUnless { it.isNullOrBlank() }
+            ?: item.stillPath
         return when {
             raw.isNullOrBlank() -> null
             raw.startsWith("http") -> raw
