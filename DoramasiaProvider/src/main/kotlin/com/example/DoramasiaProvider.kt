@@ -224,7 +224,7 @@ query MovieLinks(${'$'}movie_id: ID!) {
     private fun toCard(item: Item, isMovie: Boolean): SearchResponse? {
         val id = item.id ?: return null
         val title = item.nameEs?.takeIf { it.isNotBlank() } ?: item.name ?: return null
-        
+
         val type = if (isMovie) TvType.Movie else TvType.AsianDrama
         val data = mapOf(
             "id" to id,
@@ -268,23 +268,31 @@ query MovieLinks(${'$'}movie_id: ID!) {
     private fun parseData(url: String): Item? = tryParseJson<Item>(url)
 
     override suspend fun load(url: String): LoadResponse? {
+        Log.d(TAG, "load START data=$url")
         val meta = parseData(url) ?: run {
-            Log.w(TAG, "load: datos invalidos")
+            Log.w(TAG, "load: datos invalidos (parseJson devolvio null)")
             return null
         }
-        val id = meta.id ?: return null
+        val id = meta.id
+        Log.d(TAG, "load parsed id=$id type=${meta.loadedType} isTV=${meta.loadedIsTv} slug=${meta.slug}")
+        if (id.isNullOrBlank()) {
+            Log.w(TAG, "load: sin id en los datos")
+            return null
+        }
         val isMovie = meta.loadedType == "Movie" || meta.loadedIsTv == false
+        Log.d(TAG, "load mode=${if (isMovie) "movie" else "dorama"} id=$id")
         val detail = if (isMovie) {
             gql<DetailMovieData>("DetailMovie", Q_DETAIL_MOVIE, mapOf("_id" to id))?.detail
         } else {
             gql<DetailDoramaData>("DetailDorama", Q_DETAIL_DORAMA, mapOf("_id" to id))?.detail
         } ?: run {
-            Log.w(TAG, "load: sin detalle para $id")
+            Log.w(TAG, "load: sin detalle para $id (gql devolvio null o data vacio)")
             return null
         }
         val title = detail.nameEs?.takeIf { it.isNotBlank() } ?: detail.name ?: meta.name ?: "Dorama"
         val tags = (detail.genres.orEmpty() + detail.labels.orEmpty()).mapNotNull { it.name }.distinct()
         val posterUrl = poster(detail)
+        Log.d(TAG, "load detail title=$title poster=${posterUrl != null} tags=${tags.size}")
 
         if (isMovie) {
             return newMovieLoadResponse(title, url, TvType.Movie, mapOf("id" to id, "movie" to true).toJson()) {
@@ -300,12 +308,18 @@ query MovieLinks(${'$'}movie_id: ID!) {
         val seasons = gql<SeasonsData>("ListSeasons", Q_SEASONS,
             mapOf("filter" to mapOf("serie_id" to id), "sort" to "NUMBER_ASC", "limit" to 100))
             ?.seasons.orEmpty().sortedBy { it.seasonNumber ?: 0 }
+        Log.d(TAG, "load seasons=${seasons.size} numeros=${seasons.map { it.seasonNumber }}")
         val episodes = ArrayList<Episode>()
         seasons.forEach { season ->
-            val sn = season.seasonNumber ?: return@forEach
+            val sn = season.seasonNumber ?: run {
+                Log.w(TAG, "load temporada sin seasonNumber, omitida")
+                return@forEach
+            }
             val page = gql<EpisodesData>("EpisodesPagination", Q_EPISODES,
                 mapOf("page" to 1, "serie_id" to id, "season_number" to sn, "limit" to 1000, "sort" to "NUMBER_ASC"))
-            page?.page?.items.orEmpty().forEach { ep ->
+            val items = page?.page?.items.orEmpty()
+            Log.d(TAG, "load temporada=$sn episodios=${items.size} hasNext=${page?.page?.pageInfo?.hasNextPage}")
+            items.forEach { ep ->
                 val epId = ep.id ?: return@forEach
                 val data = mapOf("episode_id" to epId, "slug" to (ep.slug ?: "")).toJson()
                 episodes.add(newEpisode(data = data) {
@@ -318,7 +332,7 @@ query MovieLinks(${'$'}movie_id: ID!) {
                 })
             }
         }
-        Log.d(TAG, "load $id seasons=${seasons.size} episodes=${episodes.size}")
+        Log.d(TAG, "load FIN id=$id seasons=${seasons.size} episodes=${episodes.size}")
         return newTvSeriesLoadResponse(title, url, TvType.AsianDrama, episodes) {
             this.posterUrl = posterUrl
             this.plot = detail.overview
