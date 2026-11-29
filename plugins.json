@@ -293,7 +293,8 @@
   ],
   "description": "https://www.doramasyt.com/",
   "tvTypes": [
-   "AsianDrama"
+   "AsianDrama",
+   "Movie"
   ],
   "iconUrl": "https://www.doramasyt.com/favicon.ico?v=1718156539",
   "language": "mx",
@@ -381,16 +382,17 @@
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/DoramasflixProvider.cs3",
   "status": 1,
-  "version": 8,
+  "version": 7,
   "apiVersion": 1,
   "name": "DoramasFlix",
   "internalName": "DoramasflixProvider",
   "authors": [
    "Ranita"
   ],
-  "description": "https://doramasflix.co/",
+  "description": "Plugin para Doramas",
   "tvTypes": [
-   "AsianDrama"
+   "AsianDrama",
+   "Movie"
   ],
   "iconUrl": "https://doramasflix.co/favicon.ico",
   "language": "mx",
@@ -597,7 +599,8 @@
   ],
   "description": "https://asialiveaction.com/",
   "tvTypes": [
-   "AsianDrama"
+   "AsianDrama",
+   "Movie"
   ],
   "iconUrl": "https://asialiveaction.com/wp-content/uploads/2025/04/cropped-logo.png",
   "language": "mx",
@@ -921,7 +924,8 @@
   ],
   "description": "https://www.pandrama.tv/",
   "tvTypes": [
-   "AsianDrama"
+   "AsianDrama",
+   "Movie"
   ],
   "iconUrl": "https://www.pandrama.tv/favicon/icon-144x144.png",
   "language": "mx",
@@ -987,7 +991,7 @@
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/TudoramaProvider.cs3",
   "status": 1,
-  "version": 8,
+  "version": 7,
   "apiVersion": 1,
   "name": "TuDorama",
   "internalName": "TudoramaProvider",
@@ -996,7 +1000,8 @@
   ],
   "description": "https://tudorama.com/",
   "tvTypes": [
-   "AsianDrama"
+   "AsianDrama",
+   "Movie"
   ],
   "iconUrl": "https://tudorama.com/wp-content/uploads/2025/09/tudorama-favicon-3-150x150.png",
   "language": "mx",
@@ -1249,7 +1254,7 @@
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/OkruProvider.cs3",
   "status": 1,
-  "version": 8,
+  "version": 7,
   "apiVersion": 1,
   "name": "OKRU",
   "internalName": "OkruProvider",
@@ -1583,5 +1588,22 @@
   "iconUrl": "https://i.pinimg.com/736x/05/77/13/057713e1cdd9f3c53049d79f27067a97.jpg",
   "language": "en",
   "fileSize": 0
- }
-]
+ },{
+   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/DoramasiaProvider.cs3",
+   "status": 1,
+   "version": 1,
+   "apiVersion": 1,
+   "name": "Doramasia",
+   "internalName": "DoramasiaProvider",
+   "authors": [
+    "Ranita"
+   ],
+   "description": "https://doramasia.com/",
+   "tvTypes": [
+    "AsianDrama",
+    "Movie"
+   ],
+   "iconUrl": "https://assets.seriesapi.co/brands/doramasia/favicon/favicon-1784588349404-32.png",
+   "language": "mx",
+   "fileSize": 0
+  }]
