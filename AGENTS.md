@@ -4852,3 +4852,9 @@ Versiones a 8 (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle por
 - Si NO aparece `BUILD v8 cargado` -> el dispositivo sigue con un cs3 viejo (no se actualizo); hay que desinstalar y reinstalar el plugin del repo BETA.
 - Si aparece `BUILD v8 cargado` pero sigue `link sin URL decodificada` -> el fallo ya no es el build: revisar `decodeEmbed rawIsUrl=...` y `jwtLen=...` para ver que llega al JWT.
 - Si aparece `decodeEmbed -> host=... ok=true` -> la decodificacion funciona y el problema pasa a `loadExtractor` sobre ese host.
+
+### Doramasia v9 — fix decodeEmbed: una sola capa de base64 (29 Nov 2026)
+Con la huella v8 se confirmo que el cs3 nuevo SI se cargo (`BUILD v8 cargado`). Los logs mostraron `decodeEmbed rawIsUrl=true jwtLen=271` pero `decodeEmbed -> host=? ok=false` (o directamente sin log final). Analizando un JWT real del API con Node: el claim `link` es `aHR0cHM6Ly9wcmltZWxvYWQuY28vZW1iZWQvSVl4cmpXSHR4U2Ux` = **una sola capa** de base64 -> `https://primeload.co/embed/IYxrjWHtxSe1`. El codigo hacia DOBLE decode (error de interpretacion mio al verificar antes) -> basura -> `ok=false` -> `link sin URL decodificada` -> 0 enlaces. Corregido a un solo `Base64.decode(link, NO_WRAP)`.
+**CORRECCION de documentacion**: las secciones v7/v8 de este archivo dicen "doble base64"; es incorrecto. Es una sola capa.
+Versiones a 9 (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle por regla del repo.
+**Proxima prueba**: compilar `.\\gradlew.bat :DoramasiaProvider:make --console=plain -q`, subir cs3, actualizar `fileSize` (sigue 0), reinstalar plugin, reproducir Goblin 1x1. Esperado: `BUILD v9 cargado` (actualizar la huella si se cambia; si no aparece el log de huella v8/v9, el cs3 sigue viejo), `decodeEmbed -> host=primeload.co ok=true`, `loadLinks servidores=7 found=true`.

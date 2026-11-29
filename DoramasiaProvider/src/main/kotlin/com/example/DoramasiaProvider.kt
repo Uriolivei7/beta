@@ -361,8 +361,8 @@ query MovieLinks(${'$'}movie_id: ID!) {
             Charsets.UTF_8
         )
         val link = JSONObject(payload).optString("link")
-        val once = String(Base64.decode(link, Base64.NO_WRAP), Charsets.UTF_8)
-        val url = String(Base64.decode(once, Base64.NO_WRAP), Charsets.UTF_8)
+        
+        val url = String(Base64.decode(link, Base64.NO_WRAP), Charsets.UTF_8)
         Log.d(TAG, "decodeEmbed -> host=${runCatching { java.net.URL(url).host }.getOrDefault("?")} ok=${url.startsWith("http")}")
         url.takeIf { it.startsWith("http") }
     } catch (_: Exception) {
