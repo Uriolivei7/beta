@@ -4868,3 +4868,12 @@ Con v9 la decodificacion funciona (`decodeEmbed -> host=primeload.co ok=true`, e
 - Log nuevo: `loadLinks server=<id> host=<host> fixed=<bool>`.
 Versiones a 10 (`build.gradle.kts` + `plugins.json`, 85 entradas). Verificado con kotlinc suelto + classpath completo: 0 errores propios de tipos/suspend (solo los okhttp del classpath aislado). Sin Gradle por regla del repo.
 **Proxima prueba**: compilar `.\\gradlew.bat :DoramasiaProvider:make --console=plain -q`, subir cs3, actualizar `fileSize` (sigue 0), reinstalar plugin, reproducir Goblin 1x1. Esperado: `BUILD v10 cargado`, `loadLinks server=... host=ghbrisk.com`, links de VidHide/Byse/uqload. `primeload.co` probablemente siga sin links (challenge JS); los demas servidores pueden dar playback.
+
+### Doramasia v11 — nombres legibles + extractor Uqload propio (29 Nov 2026)
+Log del usuario (v10): **ya reproduce** (`loadLinks servidores=7 found=true` y `servidores=3 found=true` en EP16). Dos detalles: (1) los links salen con numeros (`server` del API: 4721, 1230, 8309...) en vez de nombres; (2) el uqload latino no carga (en EP16 `host=uqload.vc fixed=true` -> uqload.com pero el extractor nativo de CS3 no emitio).
+Fix v11:
+- `serverName(host, lang)` mapea el host a nombre legible: primeload.co->PrimeLoad, voe.sx->VOE, streamtape.com->StreamTape, do7go.com->DoodStream, m1xdrop.bz->MixDrop, uqload->Uqload, mp4upload->Mp4Upload, byse->Byse, ghbrisk/filelions/vidhide->VidHide, hglink/streamwish->StreamWish. Los links salen como `<Idioma> <Nombre>`.
+- Copiado `DoramasiaUqload` (de MhdflixUqload, usa `getAndUnpack` del core) en `DoramasiaExtractors.kt` y dispatch directo para hosts uqload en `loadLinks`.
+- Log ampliado: `loadLinks server=<codigo> host=<host> name=<nombre> fixed=<bool>`.
+Versiones a 11 (`build.gradle.kts` + `plugins.json`, 85 entradas). Verificado con kotlinc suelto + classpath completo: 0 errores propios (solo okhttp del classpath aislado). Sin Gradle por regla del repo.
+**Proxima prueba**: compilar `.\\gradlew.bat :DoramasiaProvider:make --console=plain -q`, subir cs3, actualizar `fileSize` (sigue 0), reinstalar, reproducir Goblin 1x1 y 1x16. Esperado: nombres como `Latino Uqload`, `Subtitulado VidHide`, etc., y que el uqload lativo emita link via `DoramasiaUqload` (`[Uqload] m3u8=N mp4=M`).

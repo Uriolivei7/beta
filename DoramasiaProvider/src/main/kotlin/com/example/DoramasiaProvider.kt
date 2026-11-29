@@ -384,6 +384,23 @@ query MovieLinks(${'$'}movie_id: ID!) {
         else -> code ?: "Sub"
     }
 
+    private fun serverName(host: String, lang: String?): String {
+        val base = when {
+            host.contains("primeload") -> "PrimeLoad"
+            host.contains("voe.sx") -> "VOE"
+            host.contains("streamtape") -> "StreamTape"
+            host.contains("do7go") -> "DoodStream"
+            host.contains("xdrop") || host.contains("mixdrop") -> "MixDrop"
+            host.contains("uqload") -> "Uqload"
+            host.contains("mp4upload") -> "Mp4Upload"
+            host.contains("byse") -> "Byse"
+            host.contains("ghbrisk") || host.contains("filelions") || host.contains("vidhide") -> "VidHide"
+            host.contains("streamwish") || host.contains("hglink") -> "StreamWish"
+            else -> host.substringBefore('.').replaceFirstChar { it.uppercase() }
+        }
+        return "${langName(lang)} $base"
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -414,12 +431,17 @@ query MovieLinks(${'$'}movie_id: ID!) {
                 Log.w(TAG, "link sin URL decodificada: ${jwt.take(40)}")
                 return@forEach
             }
-            val name = "${langName(item.lang)}[${item.server}]"
             val fixed = fixHostsLinks(url)
             val collected = mutableListOf<ExtractorLink>()
             val host = runCatching { java.net.URL(fixed).host.lowercase() }.getOrDefault("")
-            Log.d(TAG, "loadLinks server=${item.server} host=$host fixed=${fixed != url}")
+            val name = serverName(host, item.lang)
+            Log.d(TAG, "loadLinks server=${item.server} host=$host name=$name fixed=${fixed != url}")
             when {
+                host.contains("uqload") -> {
+                    DoramasiaUqload().getUrl(fixed, "$mainUrl/", subtitleCallback) { link ->
+                        if (link.url.isNotBlank()) collected.add(link)
+                    }
+                }
                 host.contains("byse") || fixed.contains("bysefujedu") -> {
                     try {
                         ByseExtractor().extract(fixed, "$mainUrl/", "https://$host")
