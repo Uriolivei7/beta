@@ -19,8 +19,6 @@ class DoramasflixProvider:MainAPI() {
         private val mediaType = "application/json; charset=utf-8".toMediaType()
     }
 
-    // El API devuelve 502 con cuerpo "error code: 502" (text/plain) cuando esta caido.
-    // parsed<> lo mandaba directo a Jackson y crasheaba. Validamos estado/cuerpo antes.
     private suspend fun postGql(body: String): MainDoramas? = try {
         val resp = app.post(
             doraflixapi,
@@ -271,7 +269,7 @@ class DoramasflixProvider:MainAPI() {
 
         val detailDoramaRequestbody = """{"operationName":"detailDorama","variables":{"slug":"$sluginfo"},"query":"query detailDorama(${"$"}slug: String!) { detailDorama(filter: {slug: ${"$"}slug}) { _id name slug names name_es overview languages poster_path backdrop_path first_air_date episode_run_time status premiere isTVShow poster trailer backdrop genres { name } labels { name } } }"}"""
 
-        val metadataRequestBody = if (!isMovie) detailDoramaRequestbody.toRequestBody(mediaType) else detailMovieBody.toRequestBody(mediaType)
+        val metadataRequestBody = if (!isMovie) detailDoramaRequestbody else detailMovieBody
         val metadatarequest = postGql(metadataRequestBody) ?: run {
             Log.w(TAG, "load: sin metadata del API")
             return null
@@ -316,7 +314,7 @@ class DoramasflixProvider:MainAPI() {
         if (!isMovie) {
             val listSeasonsbody = """{"operationName":"listSeasons","variables":{"serie_id":"$id"},"query":"query listSeasons(${"$"}serie_id: MongoID!) { listSeasons(sort: NUMBER_ASC, filter: {serie_id: ${"$"}serie_id}) { slug season_number poster_path poster backdrop __typename } }"}"""
             val response = postGql(listSeasonsbody)
-            response.data?.listSeasons?.map { season ->
+            response?.data?.listSeasons?.map { season ->
                 val paginationepisodesBody = """{"operationName":"listEpisodesPagination","variables":{"serie_id":"$id","season_number":${season.seasonNumber},"page":1},"query":"query listEpisodesPagination(${"$"}page: Int!, ${"$"}serie_id: MongoID!, ${"$"}season_number: Float!) { paginationEpisode(page: ${"$"}page, perPage: 1000, sort: NUMBER_ASC, filter: {type_serie: \"dorama\", serie_id: ${"$"}serie_id, season_number: ${"$"}season_number}) { items { name still_path episode_number season_number slug } } }"}"""
                 val episodesReq = postGql(paginationepisodesBody)
                 episodesReq?.data?.paginationEpisode?.items?.forEach { item ->

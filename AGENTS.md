@@ -4804,3 +4804,12 @@ El usuario indico que hubiera sido mejor dejar Doramasflix como estaba y crear o
 - **Nuevo modulo `DoramasiaProvider/`** con el codigo del mirror (`DoramasiaPlugin`, `DoramasiaProvider`, `mainUrl=https://doramasia.com`, API `user-api.seriesapi.co/graphql`, `name="Doramasia"`), build.gradle version 1 y entrada nueva en `plugins.json` (v1, `fileSize` 0 pendiente). `plugins.json` valido con 85 entradas.
 - El codigo del nuevo provider ya avait sido verificado con kotlinc suelto (jvm-target 11) cuando era v8: 0 errores de suspend/tipos propios.
 **Estado**: no compilado con Gradle por regla del repo. Comandos: `.\\gradlew.bat :DoramasflixProvider:make --console=plain -q` y `.\\gradlew.bat :DoramasiaProvider:make --console=plain -q`. Actualizar `fileSize` de ambos en `plugins.json`.
+
+### Fix compilacion Doramasflix v7 tras la separacion (29 Nov 2026)
+El GitHub Actions fallo en `:DoramasflixProvider:compileDebugKotlin` (el log no mostraba los `e:` concretos). Con `kotlinc` suelto + classpath completo se encontro el error real: linea 319 `response.data?.listSeasons?.map` — al restaurar la v7 desde `a2ef40f2`, el helper `postGql` devuelve `MainDoramas?` y faltaba el `?` despues de `response`. Corregido a `response?.data?.listSeasons?.map`.
+Tras el fix, `kotlinc` ya no reporta errores de nullabilidad/suspend; solo los `okhttp3.MediaType/RequestBody` del classpath incompleto de esa verificacion aislada (en Gradle si estan disponibles y son preexistentes).
+**Estado**: sin Gradle ejecutado por regla del repo. Hay que volver a correr Actions; el modulo `DoramasiaProvider` (nuevo) no estaba en ese run.
+
+### Fix compilacion Doramasflix v7 — argumento de postGql (29 Nov 2026)
+El usuario reporto `Argument type mismatch: actual type is 'RequestBody', but 'String' was expected` en la linea 275. Causa: `postGql(body: String)` convierte internamente con `toRequestBody`, pero en `load()` se le pasaba `metadataRequestBody` ya convertido con `.toRequestBody(mediaType)`. Corregido: `metadataRequestBody` es ahora el String crudo (`detailDoramaRequestbody` o `detailMovieBody`) y la conversion sigue dentro de `postGql`.
+Tras el fix, `kotlinc` suelto ya no reporta errores de tipos/nullabilidad/suspend; solo los `okhttp3.MediaType/RequestBody` del classpath incompleto de la verificacion aislada (preexistentes, disponibles en Gradle). **Sin Gradle ejecutado por regla del repo**; hay que volver a correr Actions.
