@@ -329,7 +329,8 @@ query MovieLinks(${'$'}movie_id: ID!) {
                 val epId = ep.id ?: return@forEach
                 val data = mapOf("episode_id" to epId, "slug" to (ep.slug ?: "")).toJson()
                 episodes.add(newEpisode(data = data) {
-                    this.name = ep.nameEs?.takeIf { it.isNotBlank() } ?: ep.name ?: "Episodio ${ep.episodeNumber}"
+
+                    this.name = "Capítulo ${ep.episodeNumber}"
                     this.season = sn
                     this.episode = ep.episodeNumber ?: episodes.size + 1
                     this.posterUrl = poster(ep).takeUnless { it.isNullOrBlank() }
@@ -444,7 +445,7 @@ query MovieLinks(${'$'}movie_id: ID!) {
                         if (link.url.isNotBlank()) collected.add(link)
                     }
                 }
-                host.contains("byse") || fixed.contains("bysefujedu") -> {
+                host.contains("byse") || host.contains("callistanise") || fixed.contains("bysefujedu") -> {
                     try {
                         ByseExtractor().extract(fixed, "$mainUrl/", "https://$host")
                             .forEach { src ->
