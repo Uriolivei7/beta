@@ -347,7 +347,9 @@ query MovieLinks(${'$'}movie_id: ID!) {
         }
     }
 
-    private fun decodeEmbed(jwt: String): String? = try {
+    private fun decodeEmbed(raw: String): String? = try {
+        
+        val jwt = if (raw.startsWith("http")) raw.substringAfterLast("/") else raw
         val parts = jwt.split(".")
         if (parts.size < 2) return null
         val payload = String(
