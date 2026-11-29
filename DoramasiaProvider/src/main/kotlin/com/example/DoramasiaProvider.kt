@@ -350,8 +350,12 @@ query MovieLinks(${'$'}movie_id: ID!) {
     private fun decodeEmbed(raw: String): String? = try {
 
         val jwt = if (raw.startsWith("http")) raw.substringAfterLast("/") else raw
+        Log.d(TAG, "decodeEmbed rawIsUrl=${raw.startsWith("http")} jwtLen=${jwt.length} partsBeforeSplit")
         val parts = jwt.split(".")
-        if (parts.size < 2) return null
+        if (parts.size < 2) {
+            Log.w(TAG, "decodeEmbed JWT sin 2 partes (len=${jwt.length})")
+            return null
+        }
         val payload = String(
             Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING),
             Charsets.UTF_8
@@ -359,6 +363,7 @@ query MovieLinks(${'$'}movie_id: ID!) {
         val link = JSONObject(payload).optString("link")
         val once = String(Base64.decode(link, Base64.NO_WRAP), Charsets.UTF_8)
         val url = String(Base64.decode(once, Base64.NO_WRAP), Charsets.UTF_8)
+        Log.d(TAG, "decodeEmbed -> host=${runCatching { java.net.URL(url).host }.getOrDefault("?")} ok=${url.startsWith("http")}")
         url.takeIf { it.startsWith("http") }
     } catch (_: Exception) {
         null

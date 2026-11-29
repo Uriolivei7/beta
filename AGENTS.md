@@ -4842,3 +4842,13 @@ Versiones a 6 (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle por
 Log del dispositivo (v6): `loadLinks servidores=7 found=false` pero `link sin URL decodificada: https://embedshortener.co/e/eyJhbGciOiJI...` para cada servidor. Causa: `decodeEmbed()` esperaba el JWT suelto, pero `item.link` del API es la URL completa `https://embedshortener.co/e/<JWT>` -> `split(".")` daba menos partes y `Base64.decode` fallaba -> null. Corregido: si `raw.startsWith("http")`, tomar `substringAfterLast("/")` antes de dividir el JWT. Ya se verifico desde PC con Node que el claim `link` del JWT es doble base64 -> `https://primeload.co/embed/...`.
 Versiones a 7 (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle por regla del repo.
 **Proxima prueba**: compilar `.\\gradlew.bat :DoramasiaProvider:make --console=plain -q`, subir cs3, actualizar `fileSize` (sigue 0), reproducir Goblin 1x1. Esperado: `loadLinks servidores=7 found=true` sin `link sin URL decodificada`, y links con nombre `<idioma>[<server>]` apuntando al embed real decodificado.
+
+### Doramasia v8 — huella para confirmar que se cargo el build nuevo (29 Nov 2026)
+El usuario pidio logs para comprobar si se sube/carga el cs3 nuevo (el v7 ya estaba publicado y descompilado con el fix, pero el dispositivo seguia mostrando el comportamiento viejo). Anadidos:
+- `DoramasiaPlugin.load()` -> `Log.i("Doramasia", "BUILD v8 cargado - decodeEmbed con URL completa + logs de version")` (huella inequivoca al cargar el plugin).
+- `decodeEmbed()` -> `decodeEmbed rawIsUrl=... jwtLen=... partsBeforeSplit`, `decodeEmbed JWT sin 2 partes (len=...)` si falla, y `decodeEmbed -> host=<host> ok=...` al decodificar.
+Versiones a 8 (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle por regla del repo.
+**Lectura del proximo logcat**:
+- Si NO aparece `BUILD v8 cargado` -> el dispositivo sigue con un cs3 viejo (no se actualizo); hay que desinstalar y reinstalar el plugin del repo BETA.
+- Si aparece `BUILD v8 cargado` pero sigue `link sin URL decodificada` -> el fallo ya no es el build: revisar `decodeEmbed rawIsUrl=...` y `jwtLen=...` para ver que llega al JWT.
+- Si aparece `decodeEmbed -> host=... ok=true` -> la decodificacion funciona y el problema pasa a `loadExtractor` sobre ese host.
