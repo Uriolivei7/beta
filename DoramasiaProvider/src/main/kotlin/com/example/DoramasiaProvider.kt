@@ -347,6 +347,14 @@ query MovieLinks(${'$'}movie_id: ID!) {
         }
     }
 
+    private fun fixHostsLinks(url: String): String = url
+        .replaceFirst("https://uqload.vc", "https://uqload.com")
+        .replaceFirst("https://uqload.io", "https://uqload.com")
+        .replaceFirst("https://uqload.cx", "https://uqload.com")
+        .replaceFirst("https://swdyu.com", "https://streamwish.to")
+        .replaceFirst("https://hglink.to", "https://streamwish.to")
+        .replaceFirst("https://dumbalag.com", "https://streamwish.to")
+
     private fun decodeEmbed(raw: String): String? = try {
 
         val jwt = if (raw.startsWith("http")) raw.substringAfterLast("/") else raw
@@ -361,7 +369,7 @@ query MovieLinks(${'$'}movie_id: ID!) {
             Charsets.UTF_8
         )
         val link = JSONObject(payload).optString("link")
-        
+
         val url = String(Base64.decode(link, Base64.NO_WRAP), Charsets.UTF_8)
         Log.d(TAG, "decodeEmbed -> host=${runCatching { java.net.URL(url).host }.getOrDefault("?")} ok=${url.startsWith("http")}")
         url.takeIf { it.startsWith("http") }
@@ -407,9 +415,34 @@ query MovieLinks(${'$'}movie_id: ID!) {
                 return@forEach
             }
             val name = "${langName(item.lang)}[${item.server}]"
+            val fixed = fixHostsLinks(url)
             val collected = mutableListOf<ExtractorLink>()
-            loadExtractor(url, "$mainUrl/", subtitleCallback) { link ->
-                if (link.url.isNotBlank()) collected.add(link)
+            val host = runCatching { java.net.URL(fixed).host.lowercase() }.getOrDefault("")
+            Log.d(TAG, "loadLinks server=${item.server} host=$host fixed=${fixed != url}")
+            when {
+                host.contains("byse") || fixed.contains("bysefujedu") -> {
+                    try {
+                        ByseExtractor().extract(fixed, "$mainUrl/", "https://$host")
+                            .forEach { src ->
+                                collected.add(newExtractorLink("DoramasiaByse", src.label ?: "Byse", src.url, com.lagradost.cloudstream3.utils.ExtractorLinkType.M3U8) {
+                                    this.referer = fixed
+                                })
+                                src.subtitles.forEach { subtitleCallback.invoke(it) }
+                            }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Byse error: ${e.message}")
+                    }
+                }
+                host.contains("ghbrisk") || host.contains("filelions") || host.contains("vidhide") -> {
+                    DoramasiaVidHide().getUrl(fixed, "$mainUrl/", subtitleCallback) { link ->
+                        if (link.url.isNotBlank()) collected.add(link)
+                    }
+                }
+                else -> {
+                    loadExtractor(fixed, "$mainUrl/", subtitleCallback) { link ->
+                        if (link.url.isNotBlank()) collected.add(link)
+                    }
+                }
             }
             for (link in collected) {
                 callback(newExtractorLink(name, name, link.url, link.type) {

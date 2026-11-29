@@ -4858,3 +4858,13 @@ Con la huella v8 se confirmo que el cs3 nuevo SI se cargo (`BUILD v8 cargado`). 
 **CORRECCION de documentacion**: las secciones v7/v8 de este archivo dicen "doble base64"; es incorrecto. Es una sola capa.
 Versiones a 9 (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle por regla del repo.
 **Proxima prueba**: compilar `.\\gradlew.bat :DoramasiaProvider:make --console=plain -q`, subir cs3, actualizar `fileSize` (sigue 0), reinstalar plugin, reproducir Goblin 1x1. Esperado: `BUILD v9 cargado` (actualizar la huella si se cambia; si no aparece el log de huella v8/v9, el cs3 sigue viejo), `decodeEmbed -> host=primeload.co ok=true`, `loadLinks servidores=7 found=true`.
+
+### Doramasia v10 — extractores propios Byse/VidHide + mapeo uqload (29 Nov 2026)
+Con v9 la decodificacion funciona (`decodeEmbed -> host=primeload.co ok=true`, etc.) pero `loadLinks servidores=7 found=false`: `loadExtractor` no tiene extractores nativos para esos hosts. Verificado desde PC los hosts reales del API: `primeload.co/embed/...` (player SPA con challenge JS, no resoluble simple), `ghbrisk.com/e/...` (VidHide clasico con packer Dean Edwards + m3u8), `bysefujedu.com/e/...` (Byse Frontend), `uqload.vc/embed-...html` (XUpload; CS3 cubre .com pero no .vc).
+**Fix v10**:
+- Copiado `ByseExtractor.kt` (el de Veranime, autocontenido con OkHttp/Jackson/JCA) y `DoramasiaExtractors.kt` con `DoramasiaVidHide` (copia de MhdflixVidHide, `mainUrl=https://ghbrisk.com`).
+- `DoramasiaPlugin` registra `DoramasiaVidHide` (Byse no es ExtractorApi: se llama directo).
+- `loadLinks` aplica `fixHostsLinks()` (uqload.vc/io/cx -> uqload.com, hglink/swdyu/dumbalag -> streamwish.to) y dispatch directo: host byse -> `ByseExtractor().extract(...)`; host ghbrisk/filelions/vidhide -> `DoramasiaVidHide().getUrl(...)`; resto -> `loadExtractor`.
+- Log nuevo: `loadLinks server=<id> host=<host> fixed=<bool>`.
+Versiones a 10 (`build.gradle.kts` + `plugins.json`, 85 entradas). Verificado con kotlinc suelto + classpath completo: 0 errores propios de tipos/suspend (solo los okhttp del classpath aislado). Sin Gradle por regla del repo.
+**Proxima prueba**: compilar `.\\gradlew.bat :DoramasiaProvider:make --console=plain -q`, subir cs3, actualizar `fileSize` (sigue 0), reinstalar plugin, reproducir Goblin 1x1. Esperado: `BUILD v10 cargado`, `loadLinks server=... host=ghbrisk.com`, links de VidHide/Byse/uqload. `primeload.co` probablemente siga sin links (challenge JS); los demas servidores pueden dar playback.
