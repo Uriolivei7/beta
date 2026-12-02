@@ -4950,3 +4950,14 @@ El usuario pidio revisar el `Kimera.cs3` de phisherrepo porque ahi el detalle si
 Balance verificado: 132/132 llaves, 309/309 parentesis.
 **Estado**: versiones a **10** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :KimerawebProvider:make --console=plain -q`.
 **Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y abrir Merlin desde busqueda. Esperado: cada episodio con su sinopsis (`conDesc=65`). Para el poster del detalle, confirmar si abre desde favoritos; si sigue sin verse, siguiente paso (no implementado): usar `poster_path` de TMDB para el detalle, con evidencia de que las imagenes `image.tmdb.org` SI se renderizan en este dispositivo (los 65 posters de episodio se ven).
+
+### Kimera v11 — poster/backdrop del detalle desde TMDB (02 Dic 2026)
+El usuario confirmo que v10 arreglo episodios (`conPoster=65 conDesc=14`) pero el detalle sigue con fondo gris pese a que la URL directa de cloudcdn.sbs es correcta (`POSTER=https://cloudcdn.sbs/...`). Ya se verifico que el cs3 de phisherrepo usa la MISMA URL (`cover_url` == `data-src`), asi que el fallo es de renderizado del WebP de cloudcdn.sbs en CloudStream, no del provider. Evidencia de que TMDB si se renderiza en este dispositivo: los 65 posters de episodio (`image.tmdb.org/t/p/original/...jpg`) se ven.
+**Fix v11**: reutilizar la UNICA busqueda en TMDB que ya se hace para los stills, sin peticiones extra:
+- `TmdbSearchResult` gana `poster_path`/`backdrop_path`.
+- `tmdbStills` pasa a `tmdbInfo(title, year, isMovie, seasons)` y devuelve `TmdbInfo(poster, backdrop, episodes)`; tambien corre para peliculas (`/search/movie`) aunque no haya temporadas.
+- `load()` guarda `tmdbShow` y asigna `posterUrl = tmdbShow?.poster ?: poster`, `backgroundPosterUrl = tmdbShow?.backdrop ?: backdrop` en ambas ramas (movie y serie).
+- Se conservan los fallbacks a la URL de la web y todos los logs anteriores.
+Balance verificado: 136/136 llaves, 312/312 parentesis, 0 referencias a `tmdbStills`.
+**Estado**: versiones a **11** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :KimerawebProvider:make --console=plain -q`.
+**Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y abrir Merlin. Esperado en log: `TMDB id=7225 ... poster=https://image.tmdb.org/t/p/original/... backdrop=https://image.tmdb.org/t/p/original/...` y el poster visible en el detalle; los episodios deben seguir con 65 posters y sus sinopsis. Si TMDB no trae poster/backdrop para algun titulo, cae a la URL original de la web (comportamiento anterior).

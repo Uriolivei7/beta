@@ -64,7 +64,7 @@ data class KimeraEpisodeImages(
 )
 
 @Serializable
-data class TmdbSearchResult(val id: Int? = null)
+data class TmdbSearchResult(val id: Int? = null, val poster_path: String? = null, val backdrop_path: String? = null)
 @Serializable
 data class TmdbSearchResponse(val results: List<TmdbSearchResult>? = null)
 @Serializable
@@ -73,6 +73,7 @@ data class TmdbEpisode(val episode_number: Int? = null, val still_path: String? 
 data class TmdbSeason(val episodes: List<TmdbEpisode>? = null)
 
 data class EpStill(val poster: String, val overview: String?)
+data class TmdbInfo(val poster: String?, val backdrop: String?, val episodes: Map<Pair<Int, Int>, EpStill>)
 
 @Serializable
 data class KimeraEpisode(
@@ -116,28 +117,36 @@ class KimerawebProvider : MainAPI() {
         "X-Requested-With" to "XMLHttpRequest",
     )
 
-    private suspend fun tmdbStills(
+    private suspend fun tmdbInfo(
         title: String,
         year: Int?,
+        isMovie: Boolean,
         seasons: Set<Int>
-    ): Map<Pair<Int, Int>, EpStill> {
-        if (seasons.isEmpty()) return emptyMap()
+    ): TmdbInfo {
         val tmdbHeaders = browserHeaders + ("Accept" to "application/json")
         val key = "98ae14df2b8d8f8f8136499daf79f0e0"
+        val empty = TmdbInfo(null, null, emptyMap())
         return try {
             val q = URLEncoder.encode(title, "UTF-8")
             val y = year?.let { "&year=$it" }.orEmpty()
-            val searchUrl = "https://api.themoviedb.org/3/search/tv?api_key=$key&language=es-MX&query=$q$y"
+            val endpoint = if (isMovie) "movie" else "tv"
+            val searchUrl = "https://api.themoviedb.org/3/search/$endpoint?api_key=$key&language=es-MX&query=$q$y"
             val searchJson = app.get(searchUrl, headers = tmdbHeaders, timeout = 15L).text
             val search = tryParseJson<TmdbSearchResponse>(searchJson)
-            val tmdbId = search?.results?.firstOrNull()?.id ?: run {
+            val first = search?.results?.firstOrNull()
+            val tmdbId = first?.id ?: run {
                 Log.w("Kimera", "TMDB sin id para '$title' (len=${searchJson.length})")
-                return emptyMap()
+                return empty
             }
-            Log.d("Kimera", "TMDB id=$tmdbId title=$title year=$year seasons=$seasons")
+
+            val tmdbPoster = first.poster_path?.takeIf { it.isNotBlank() }
+                ?.let { "https://image.tmdb.org/t/p/original$it" }
+            val tmdbBackdrop = first.backdrop_path?.takeIf { it.isNotBlank() }
+                ?.let { "https://image.tmdb.org/t/p/original$it" }
+            Log.d("Kimera", "TMDB id=$tmdbId title=$title year=$year poster=$tmdbPoster backdrop=$tmdbBackdrop")
             val out = mutableMapOf<Pair<Int, Int>, EpStill>()
             val wanted = seasons.filter { it > 0 }.sorted()
-            for (s in wanted) {
+            if (!isMovie) for (s in wanted) {
                 val seasonUrl = "https://api.themoviedb.org/3/tv/$tmdbId/season/$s?api_key=$key&language=es-MX"
                 val seasonJson = app.get(seasonUrl, headers = tmdbHeaders, timeout = 15L).text
                 val season = tryParseJson<TmdbSeason>(seasonJson)
@@ -145,7 +154,6 @@ class KimerawebProvider : MainAPI() {
                     val num = ep.episode_number ?: return@forEach
                     val path = ep.still_path?.takeIf { it.isNotBlank() }
                     val overview = ep.overview?.takeIf { it.isNotBlank() }
-
                     if (path != null || overview != null) {
                         out[s to num] = EpStill(
                             path?.let { "https://image.tmdb.org/t/p/original$it" }.orEmpty(),
@@ -155,12 +163,12 @@ class KimerawebProvider : MainAPI() {
                 }
             }
             Log.d("Kimera", "TMDB stills=${out.size} de $wanted temporadas")
-            out
+            TmdbInfo(tmdbPoster, tmdbBackdrop, out)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w("Kimera", "TMDB stills fallo: ${e.message}")
-            emptyMap()
+            Log.w("Kimera", "TMDB info fallo: ${e.message}")
+            empty
         }
     }
 
@@ -243,6 +251,7 @@ class KimerawebProvider : MainAPI() {
         val year = parseYear(titleJson?.release_date)
         val trailerJson = titleJson?.trailer_url?.takeIf { it != "null" && it.isNotBlank() }
         val trailerUrl = trailerJson?.let { fixUrlNull(it) ?: it }
+        var tmdbShow: TmdbInfo? = null
 
         val episodesList = if (isMovie) null else try {
             val seasonsJson = app.get("$mainUrl/api/titles/$id/content?sort=asc&page=1", headers = apiHeaders, timeout = 45L).text
@@ -272,7 +281,10 @@ class KimerawebProvider : MainAPI() {
             }
 
             val missingSeasons = rawEps.filter { it.poster.isNullOrBlank() }.map { it.season }.toSet()
-            val stills = if (missingSeasons.isNotEmpty()) tmdbStills(title, year, missingSeasons) else emptyMap()
+            
+            val tmdb = tmdbInfo(title, year, false, missingSeasons)
+            tmdbShow = tmdb
+            val stills = tmdb.episodes
             val all = rawEps.mapIndexed { idx, e ->
                 val info = stills[e.season to e.number]
                 val posterUrl = androidImageUrl(e.poster ?: info?.poster?.takeIf { it.isNotBlank() })
@@ -295,9 +307,10 @@ class KimerawebProvider : MainAPI() {
         }
 
         if (isMovie) {
+            if (tmdbShow == null) tmdbShow = tmdbInfo(title, year, true, emptySet())
             return newMovieLoadResponse(title, url, TvType.Movie, url) {
-                this.posterUrl = poster
-                this.backgroundPosterUrl = backdrop
+                this.posterUrl = tmdbShow?.poster ?: poster
+                this.backgroundPosterUrl = tmdbShow?.backdrop ?: backdrop
                 this.plot = synopsis
                 this.tags = tags
                 year?.let { this.year = it }
@@ -307,8 +320,8 @@ class KimerawebProvider : MainAPI() {
         val eps = episodesList ?: return null
         if (eps.isEmpty()) return null
         return newTvSeriesLoadResponse(title, url, TvType.TvSeries, eps) {
-            this.posterUrl = poster
-            this.backgroundPosterUrl = backdrop
+            this.posterUrl = tmdbShow?.poster ?: poster
+            this.backgroundPosterUrl = tmdbShow?.backdrop ?: backdrop
             this.plot = synopsis
             this.tags = tags
             status?.let { this.showStatus = it }
