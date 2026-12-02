@@ -64,6 +64,15 @@ data class KimeraEpisodeImages(
 )
 
 @Serializable
+data class TmdbSearchResult(val id: Int? = null)
+@Serializable
+data class TmdbSearchResponse(val results: List<TmdbSearchResult>? = null)
+@Serializable
+data class TmdbEpisode(val episode_number: Int? = null, val still_path: String? = null)
+@Serializable
+data class TmdbSeason(val episodes: List<TmdbEpisode>? = null)
+
+@Serializable
 data class KimeraEpisode(
     val created_at: String?,
     val id: Int,
@@ -104,6 +113,47 @@ class KimerawebProvider : MainAPI() {
         "Accept" to "application/json",
         "X-Requested-With" to "XMLHttpRequest",
     )
+    
+    private suspend fun tmdbStills(
+        title: String,
+        year: Int?,
+        seasons: Set<Int>
+    ): Map<Pair<Int, Int>, String> {
+        if (seasons.isEmpty()) return emptyMap()
+        val tmdbHeaders = browserHeaders + ("Accept" to "application/json")
+        val key = "98ae14df2b8d8f8f8136499daf79f0e0"
+        return try {
+            val q = URLEncoder.encode(title, "UTF-8")
+            val y = year?.let { "&year=$it" }.orEmpty()
+            val searchUrl = "https://api.themoviedb.org/3/search/tv?api_key=$key&language=es-MX&query=$q$y"
+            val searchJson = app.get(searchUrl, headers = tmdbHeaders, timeout = 15L).text
+            val search = tryParseJson<TmdbSearchResponse>(searchJson)
+            val tmdbId = search?.results?.firstOrNull()?.id ?: run {
+                Log.w("Kimera", "TMDB sin id para '$title' (len=${searchJson.length})")
+                return emptyMap()
+            }
+            Log.d("Kimera", "TMDB id=$tmdbId title=$title year=$year seasons=$seasons")
+            val out = mutableMapOf<Pair<Int, Int>, String>()
+            val wanted = seasons.filter { it > 0 }.sorted()
+            for (s in wanted) {
+                val seasonUrl = "https://api.themoviedb.org/3/tv/$tmdbId/season/$s?api_key=$key&language=es-MX"
+                val seasonJson = app.get(seasonUrl, headers = tmdbHeaders, timeout = 15L).text
+                val season = tryParseJson<TmdbSeason>(seasonJson)
+                season?.episodes?.forEach { ep ->
+                    val num = ep.episode_number ?: return@forEach
+                    val path = ep.still_path?.takeIf { it.isNotBlank() } ?: return@forEach
+                    out[s to num] = "https://image.tmdb.org/t/p/original$path"
+                }
+            }
+            Log.d("Kimera", "TMDB stills=${out.size} de $wanted temporadas")
+            out
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("Kimera", "TMDB stills fallo: ${e.message}")
+            emptyMap()
+        }
+    }
 
     private fun isInternal(href: String?): Boolean =
         href != null && href.startsWith("/") && !href.startsWith("//")
@@ -168,8 +218,9 @@ class KimerawebProvider : MainAPI() {
             ?: titleJson?.id ?: return null
         val poster = androidImageUrl(doc.selectFirst("div[data-action='view-image'] img[data-src]")?.attr("data-src"))
         val backdrop = androidImageUrl(doc.selectFirst("div.image-radial-gdr img[data-src]")?.attr("data-src"))
+        val posterEl = doc.selectFirst("div[data-action='view-image'] img[data-src]")
         Log.d("Kimera", "load POSTER=$poster BACKDROP=$backdrop TITLE=$title")
-        Log.d("Kimera", "load POSTER_EL=${doc.selectFirst("div[data-action='view-image'] img[data-src]")?.attr("outerHTML")?.take(200)}")
+        Log.d("Kimera", "load POSTER_RAW=${posterEl?.attr("data-src")?.take(160)} POSTER_EL=${posterEl?.outerHtml()?.take(200)}")
         val synopsis = doc.selectFirst("h2:containsOwn(Sinopsis)")?.nextElementSibling()?.selectFirst("p")?.text()?.trim()
             ?: doc.selectFirst("p.flex.column.wt-100.ht-100")?.text()?.trim()
         val tags = titleJson?.tags?.mapNotNull { it.name }?.takeIf { it.isNotEmpty() }
@@ -190,7 +241,8 @@ class KimerawebProvider : MainAPI() {
                 return null
             }
             Log.d("Kimera", "load seasons JSON len=${seasonsJson.length} seasons=${data.seasons?.size ?: 0}")
-            val all = mutableListOf<Episode>()
+            data class EpRaw(val season: Int, val number: Int, val url: String, val name: String, val poster: String?)
+            val rawEps = mutableListOf<EpRaw>()
             for (season in data.seasons.orEmpty()) {
                 val seasonNum = season.number?.toInt()
                     ?: Regex("""(\d+)""").find(season.short_tag ?: "")?.groupValues?.get(1)?.toIntOrNull()
@@ -199,23 +251,30 @@ class KimerawebProvider : MainAPI() {
                 for (ep in season.items.orEmpty()) {
                     val epNum = ep.number?.toInt() ?: continue
                     val epUrl = ep.url?.let { mainUrl + it } ?: continue
-
                     val rawPoster = ep.thumbnail_url?.takeIf { it.isNotBlank() }
                         ?: ep.images?.thumbnail?.takeIf { it.isNotBlank() }
-                        ?: ep.still_path
-                    if (all.size < 3 || epNum <= 2) {
-                        Log.d("Kimera", "load EP S${seasonNum}E${epNum} thumb=${ep.thumbnail_url?.take(60)} imagesThumb=${ep.images?.thumbnail?.take(60)} still=${ep.still_path?.take(60)} raw=${rawPoster?.take(60)}")
+                        ?: ep.still_path?.takeIf { it.isNotBlank() }
+                    if (rawEps.size < 4) {
+                        Log.d("Kimera", "load EP S${seasonNum}E${epNum} thumb=${ep.thumbnail_url?.take(40)} imagesThumb=${ep.images?.thumbnail?.take(40)} still=${ep.still_path?.take(40)} raw=${rawPoster?.take(40)}")
                     }
-                    val posterUrl = androidImageUrl(rawPoster)
-                    all.add(newEpisode(epUrl) {
-                        this.name = ep.name ?: "Episodio $epNum"
-                        this.season = seasonNum
-                        this.episode = epNum
-                        this.posterUrl = posterUrl
-                    })
+                    rawEps.add(EpRaw(seasonNum, epNum, epUrl, ep.name ?: "Episodio $epNum", rawPoster))
                 }
             }
-            Log.d("Kimera", "load episodios=${all.size} conPoster=${all.count { !it.posterUrl.isNullOrBlank() }}")
+
+            val missingSeasons = rawEps.filter { it.poster.isNullOrBlank() }.map { it.season }.toSet()
+            val stills = if (missingSeasons.isNotEmpty()) tmdbStills(title, year, missingSeasons) else emptyMap()
+            val all = rawEps.mapIndexed { idx, e ->
+                val fallback = stills[e.season to e.number]
+                val posterUrl = androidImageUrl(e.poster ?: fallback)
+                if (idx < 2) Log.d("Kimera", "load EP S${e.season}E${e.number} TMDB=${fallback?.take(50)} poster=$posterUrl")
+                newEpisode(e.url) {
+                    this.name = e.name
+                    this.season = e.season
+                    this.episode = e.number
+                    this.posterUrl = posterUrl
+                }
+            }
+            Log.d("Kimera", "load episodios=${all.size} conPoster=${all.count { !it.posterUrl.isNullOrBlank() }} TMDBstills=${stills.size}")
             all.sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

@@ -4920,3 +4920,16 @@ El usuario reporto que con v6 no salen posters de episodios y tampoco el del loa
 Anadidos logs en `load()`: `load seasons JSON len=... seasons=N`, por episodio `load EP S..E.. thumb=... imagesThumb=... still=... raw=...` (primeros episodios), y `load episodios=N conPoster=M`. Con eso se ve si el API no trae ningun campo de poster en los episodios (raw=null) o si se calcula pero Coil no lo renderiza.
 Version a 7 (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle por regla del repo.
 **Proxima prueba**: compilar `.\\gradlew.bat :KimerawebProvider:make --console=plain -q`, subir cs3, abrir Merlin y pegar las lineas `Kimera` desde `load seasons JSON` hasta `load episodios`. Si `raw=null` para todos, el API no trae posters de episodios y no hay fix simple (hay que buscar otra fuente, p.ej. el `thumbs` del RSC o TMDB). Si `raw=...` pero `conPoster=0`, el problema es `androidImageUrl`/Coil.
+
+### Kimera v8 — posters de episodios desde TMDB (02 Dic 2026)
+El log del usuario (v7) fue definitivo: `load seasons JSON len=19838 seasons=5` pero `load EP S1E1 thumb=null imagesThumb=null still=null raw=null` para todos, y `load episodios=65 conPoster=0`. El endpoint `/api/titles/{id}/content` de kimeraweb NO trae ningún campo de poster de episodio, así que los fallbacks `thumbnail_url → images.thumbnail → still_path` del cs3 no tenían nada que leer.
+**Solución portada del cs3**: `KimeraMeta.fetch()` busca el título en TMDB y baja `still_path` por episodio. Verificado en vivo: key `98ae14df2b8d8f8f8136499daf79f0e0`, `GET /3/search/tv?query=Merlin&year=2008` → id 7225, `GET /3/tv/7225/season/1` → still_paths reales.
+**Fix v8 (`KimerawebProvider.kt`)**:
+- Nuevas data classes `TmdbSearchResult`, `TmdbSearchResponse`, `TmdbEpisode`, `TmdbSeason` (todas `@Serializable`, como el resto del archivo).
+- Nueva `tmdbStills(title, year, seasons)`: 1 búsqueda + 1 petición por temporada con poster faltante, timeout 15s, fail-open (CancellationException se relanza; cualquier otra excepción → mapa vacío y los episodios se emiten igual).
+- `load()` restructurado: primera pasada recolecta `(temporada, episodio, url, nombre, poster)`; calcula `missingSeasons`; pide stills solo para esas temporadas; segunda pasada construye los episodios con `poster ?: stills[season to episode]`.
+- Logs nuevos: `TMDB id=...`, `TMDB stills=N de [...]`, `load EP S..E.. TMDB=... poster=...`, `load episodios=N conPoster=M TMDBstills=N`.
+- Corregido el log inútil `POSTER_EL=` (usaba `attr("outerHTML")`, que no es atributo real) → ahora `outerHtml()`; se añade `POSTER_RAW=` con la `data-src` original para comparar con la URL proxeada.
+- Balance verificado: 126/126 llaves, 301/301 paréntesis, 12 `@Serializable` / 13 data classes (la 13ª es `EpRaw`, local, no serializable).
+**Estado**: versiones a **8** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo.
+**Pendiente**: compilar `.\gradlew.bat :KimerawebProvider:make --console=plain -q`, subir cs3, actualizar `fileSize`, instalar y abrir Merlin. Esperado: `TMDB id=7225`, `TMDB stills=N`, `load episodios=65 conPoster=65`. Si `TMDB sin id`, compartir el log para ajustar el query (título/año). El poster del `load` sigue con wsrv.nl; con `POSTER_RAW`/`POSTER_EL` se podrá ver si el fallo es del proxy o del elemento.
