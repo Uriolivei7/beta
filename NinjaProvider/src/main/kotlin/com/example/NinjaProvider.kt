@@ -142,7 +142,33 @@ class NinjaProvider : MainAPI() {
             Log.d(TAG, "[$logTag] HTTP ${code ?: "?"} len=${body.length}")
             return resp.document
         }
-        Log.d(TAG, "[$logTag] HTTP ${code ?: "?"} challenge/error (len=${body?.length ?: 0}), probando WebView")
+        Log.d(TAG, "[$logTag] HTTP ${code ?: "?"} challenge/error (len=${body?.length ?: 0}), probando bypass CF")
+
+        val ctx = pluginContext?.applicationContext
+        if (ctx != null) {
+            val cookies = try {
+                CfBypass.solve(url, ctx)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "[$logTag] CfBypass error: ${e.message}")
+                null
+            }
+            if (!cookies.isNullOrBlank()) {
+                val reqHeaders = if (referer.isNullOrBlank()) browserHeaders else browserHeaders + ("Referer" to referer)
+                val retry = try {
+                    app.get(url, headers = reqHeaders + ("Cookie" to cookies), timeout = timeout)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Log.w(TAG, "[$logTag] reintento con cf_clearance falló: ${e.message}")
+                    null
+                }
+                if (retry != null && retry.code < 400 && retry.text != null && !isCfChallenge(retry.text)) {
+                    Log.d(TAG, "[$logTag] cf_clearance OK len=${retry.text.length}")
+                    return retry.document
+                }
+                Log.w(TAG, "[$logTag] cf_clearance no sirvió (HTTP ${retry?.code})")
+            }
+        }
         val rendered = renderViaWebView(
             url, mainUrl,
             waitMs = 30000L,
