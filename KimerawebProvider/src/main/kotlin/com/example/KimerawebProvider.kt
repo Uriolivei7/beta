@@ -59,6 +59,11 @@ data class KimeraSeason(
     val items: List<KimeraEpisode>?,
 )
 @Serializable
+data class KimeraEpisodeImages(
+    val thumbnail: String? = null,
+)
+
+@Serializable
 data class KimeraEpisode(
     val created_at: String?,
     val id: Int,
@@ -68,6 +73,8 @@ data class KimeraEpisode(
     val season_id: Int?,
     val url: String?,
     val thumbnail_url: String?,
+    val images: KimeraEpisodeImages? = null,
+    val still_path: String? = null,
 )
 
 class KimerawebProvider : MainAPI() {
@@ -188,7 +195,12 @@ class KimerawebProvider : MainAPI() {
                 for (ep in season.items.orEmpty()) {
                     val epNum = ep.number?.toInt() ?: continue
                     val epUrl = ep.url?.let { mainUrl + it } ?: continue
-                    val posterUrl = androidImageUrl(ep.thumbnail_url)
+                    
+                    val posterUrl = androidImageUrl(
+                        ep.thumbnail_url?.takeIf { it.isNotBlank() }
+                            ?: ep.images?.thumbnail?.takeIf { it.isNotBlank() }
+                            ?: ep.still_path
+                    )
                     all.add(newEpisode(epUrl) {
                         this.name = ep.name ?: "Episodio $epNum"
                         this.season = seasonNum

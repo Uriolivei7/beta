@@ -4899,3 +4899,18 @@ Portado `CfBypass.kt` autocontenido desde `com.phisher98.cf.CfTools`/`CfSilentSo
 `getDoc()` ahora: si app.get devuelve challenge, llama `CfBypass.solve()` y reintenta `app.get` con `Cookie: <cf_clearance>` antes de caer al WebView generico.
 Versiones a 2 (`build.gradle.kts` + `plugins.json`, 85 entradas). Verificado con kotlinc suelto + classpath completo: 0 errores propios (los que quedan son okhttp/Byse del classpath aislado, preexistentes). Sin Gradle por regla del repo.
 **Proxima prueba**: compilar `.\\gradlew.bat :NinjaProvider:make --console=plain -q`, subir cs3, actualizar `fileSize` (pendiente), instalar y abrir home/busqueda. Logs: `adb logcat -s NinjaCF:V` -> `renderizando...`, `probe=auto|click|...`, `cf_clearance obtenida`, y `getDoc cf_clearance OK len=...`. Si `probe=blocked`, el sitio paso a WAF duro y no hay fix.
+
+### Analisis de Kimera.cs3 (v1, com.kimera.KimeraPlugin) y mejora del provider (02 Dic 2026)
+Descompilado `Kimera.cs3` (143578 B, manifest version 1). Comparado con `KimerawebProvider` local (v5).
+**Posters de episodios**: el cs3 mapea `EpisodeItem` con `thumbnail_url` + `images.thumbnail` + `still_path`, y al armar cada episodio usa la cadena `thumbnail_url -> images.thumbnail -> still_path`. Nuestro provider solo miraba `thumbnail_url`: por eso faltaban posters cuando el API no traia ese campo. Portado: data classes `KimeraEpisodeImages` + campos `images`/`still_path` en `KimeraEpisode`, y fallback en `load()`. Version local a 6.
+**Reproduccion**: el cs3 trae `KimeraInterceptor` mas avanzado que el nuestro: soporta `IGCF1` **y `IGCF2`** (IGCF2 lleva payload AES-CBC cifrado con key derivada de `deobfuscateKey(token, videoId)`), playlists `#EXT-X-IGCF` con `#EXT-X-MAP` reescrito, y genera un master sintetico con pistas de audio (`#EXT-X-MEDIA:TYPE=AUDIO`). Nuestro interceptor actual ya stripa `<!--IGCF1` (22 bytes del frente) + `-->` (3 del final) y sirve `application/octet-stream` (equivalente a IGCF1 simple), asi que el caso principal esta cubierto. NO se porto IGCF2/master-audio por riesgo (key derivada no descompilada: `deobfuscateKey` salio con method dump skipped).
+**Cloudflare**: el cs3 tambien trae `CfTools` + `CfWebViewDialog` (bypass con dialogo visible), ya portado en esencia a `NinjaProvider/CfBypass.kt` (v2).
+Sin Gradle ejecutado por regla del repo. Comando: `.\\gradlew.bat :KimerawebProvider:make --console=plain -q`. Actualizar `fileSize` en plugins.json.
+
+### Fix compilacion Kimera v6 — serializer (02 Dic 2026)
+El usuario reporto `Serializer was not found for type 'KimeraEpisode'` en lines 59/594. Causa: al portar el fallback de posters agregue `KimeraEpisodeImages` con `@Serializable`, pero `KimeraEpisode` (que SI es `@Serializable`) quedo SIN la anotacion al reordenar — el serializer generado de `KimeraSeason.items: List<KimeraEpisode>` no encontraba el tipo. Corregido: `KimeraEpisodeImages` es data class simple (no necesita serializer propio porque el campo se lee con Jackson/`@Contextual` no hace falta si el padre no es serializable) y `@Serializable` puesto de vuelta en `KimeraEpisode`.
+Sin Gradle ejecutado por regla del repo.
+
+### Fix compilacion Kimera v6 — serializer (02 Dic 2026, corrido)
+Tras el primer fix quedaba `KimeraEpisodeImages` sin `@Serializable` mientras `KimeraEpisode` (padre) si lo es: el serializer generado del padre tampoco encontraba el del hijo. Anotados AMBOS con `@Serializable`. Verificado: todas las data classes del archivo tienen su `@Serializable` (KimeraTitle/KimeraStatus/KimeraTag/KimeraAltName/KimeraContent/KimeraSeason/KimeraEpisodeImages/KimeraEpisode).
+Sin Gradle por regla del repo.
