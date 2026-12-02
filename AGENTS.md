@@ -4914,3 +4914,9 @@ Sin Gradle ejecutado por regla del repo.
 ### Fix compilacion Kimera v6 — serializer (02 Dic 2026, corrido)
 Tras el primer fix quedaba `KimeraEpisodeImages` sin `@Serializable` mientras `KimeraEpisode` (padre) si lo es: el serializer generado del padre tampoco encontraba el del hijo. Anotados AMBOS con `@Serializable`. Verificado: todas las data classes del archivo tienen su `@Serializable` (KimeraTitle/KimeraStatus/KimeraTag/KimeraAltName/KimeraContent/KimeraSeason/KimeraEpisodeImages/KimeraEpisode).
 Sin Gradle por regla del repo.
+
+### Kimera v7 — mas logs de posters (02 Dic 2026)
+El usuario reporto que con v6 no salen posters de episodios y tampoco el del load. El log mostraba `load POSTER=wsrv.nl...` (URL calculada) pero `POSTER_EL=` vacio. Verificado desde PC: la URL wsrv.nl y la directa cloudcdn.sbs responden 200 (537 KB PNG / 121 KB WebP), asi que el fallo no es del proxy ni del CDN desde aca.
+Anadidos logs en `load()`: `load seasons JSON len=... seasons=N`, por episodio `load EP S..E.. thumb=... imagesThumb=... still=... raw=...` (primeros episodios), y `load episodios=N conPoster=M`. Con eso se ve si el API no trae ningun campo de poster en los episodios (raw=null) o si se calcula pero Coil no lo renderiza.
+Version a 7 (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle por regla del repo.
+**Proxima prueba**: compilar `.\\gradlew.bat :KimerawebProvider:make --console=plain -q`, subir cs3, abrir Merlin y pegar las lineas `Kimera` desde `load seasons JSON` hasta `load episodios`. Si `raw=null` para todos, el API no trae posters de episodios y no hay fix simple (hay que buscar otra fuente, p.ej. el `thumbs` del RSC o TMDB). Si `raw=...` pero `conPoster=0`, el problema es `androidImageUrl`/Coil.

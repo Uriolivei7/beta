@@ -185,7 +185,11 @@ class KimerawebProvider : MainAPI() {
 
         val episodesList = if (isMovie) null else try {
             val seasonsJson = app.get("$mainUrl/api/titles/$id/content?sort=asc&page=1", headers = apiHeaders, timeout = 45L).text
-            val data = tryParseJson<KimeraContent>(seasonsJson) ?: return null
+            val data = tryParseJson<KimeraContent>(seasonsJson) ?: run {
+                Log.w("Kimera", "load seasons JSON invalido len=${seasonsJson.length}")
+                return null
+            }
+            Log.d("Kimera", "load seasons JSON len=${seasonsJson.length} seasons=${data.seasons?.size ?: 0}")
             val all = mutableListOf<Episode>()
             for (season in data.seasons.orEmpty()) {
                 val seasonNum = season.number?.toInt()
@@ -195,12 +199,14 @@ class KimerawebProvider : MainAPI() {
                 for (ep in season.items.orEmpty()) {
                     val epNum = ep.number?.toInt() ?: continue
                     val epUrl = ep.url?.let { mainUrl + it } ?: continue
-                    
-                    val posterUrl = androidImageUrl(
-                        ep.thumbnail_url?.takeIf { it.isNotBlank() }
-                            ?: ep.images?.thumbnail?.takeIf { it.isNotBlank() }
-                            ?: ep.still_path
-                    )
+
+                    val rawPoster = ep.thumbnail_url?.takeIf { it.isNotBlank() }
+                        ?: ep.images?.thumbnail?.takeIf { it.isNotBlank() }
+                        ?: ep.still_path
+                    if (all.size < 3 || epNum <= 2) {
+                        Log.d("Kimera", "load EP S${seasonNum}E${epNum} thumb=${ep.thumbnail_url?.take(60)} imagesThumb=${ep.images?.thumbnail?.take(60)} still=${ep.still_path?.take(60)} raw=${rawPoster?.take(60)}")
+                    }
+                    val posterUrl = androidImageUrl(rawPoster)
                     all.add(newEpisode(epUrl) {
                         this.name = ep.name ?: "Episodio $epNum"
                         this.season = seasonNum
@@ -209,6 +215,7 @@ class KimerawebProvider : MainAPI() {
                     })
                 }
             }
+            Log.d("Kimera", "load episodios=${all.size} conPoster=${all.count { !it.posterUrl.isNullOrBlank() }}")
             all.sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
