@@ -4933,3 +4933,11 @@ El log del usuario (v7) fue definitivo: `load seasons JSON len=19838 seasons=5` 
 - Balance verificado: 126/126 llaves, 301/301 paréntesis, 12 `@Serializable` / 13 data classes (la 13ª es `EpRaw`, local, no serializable).
 **Estado**: versiones a **8** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo.
 **Pendiente**: compilar `.\gradlew.bat :KimerawebProvider:make --console=plain -q`, subir cs3, actualizar `fileSize`, instalar y abrir Merlin. Esperado: `TMDB id=7225`, `TMDB stills=N`, `load episodios=65 conPoster=65`. Si `TMDB sin id`, compartir el log para ajustar el query (título/año). El poster del `load` sigue con wsrv.nl; con `POSTER_RAW`/`POSTER_EL` se podrá ver si el fallo es del proxy o del elemento.
+
+### Kimera v9 — poster del detalle vuelve a la URL directa (02 Dic 2026)
+El usuario confirmo que v8 arreglo los posters de episodios (`TMDB id=7225`, `TMDB stills=65`, `load episodios=65 conPoster=65 TMDBstills=65`) pero el poster del `load` (detalle) sigue sin salir. El log mostraba `POSTER=https://wsrv.nl/?url=...e5b78709...webp...` y `POSTER_RAW=https://cloudcdn.sbs/media/images/covers/e5b78709....webp` con el `<img data-src>` presente. El usuario indico que antes si se veia (aunque al ser 999x1499 solo se mostraba la parte superior en vertical) y pidio volver a eso, manteniendo los episodios como estaban.
+**Verificado por git**: antes de `54c43e1b` (v4, que introdujo `androidImageUrl`), `load()` usaba `fixUrlNull(...)` sobre el `data-src` → URL directa de `cloudcdn.sbs`, sin proxy wsrv.nl.
+**Fix v9**: en `load()`, `poster` y `backdrop` vuelven a `fixUrlNull(doc.selectFirst(...)?..attr("data-src"))`. Se mantiene `androidImageUrl` en `figureCard` (home/search) y el fallback TMDB de episodios de v8 intacto. Se conservan los logs `POSTER_RAW`/`POSTER_EL`.
+Balance verificado: 125/125 llaves, 301/301 parentesis.
+**Estado**: versiones a **9** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :KimerawebProvider:make --console=plain -q`.
+**Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y abrir Merlin. Esperado: `load POSTER=https://cloudcdn.sbs/media/images/covers/...webp` (sin wsrv.nl) y el poster visible en el detalle. Los episodios deben seguir trayendo sus 65 posters de TMDB.

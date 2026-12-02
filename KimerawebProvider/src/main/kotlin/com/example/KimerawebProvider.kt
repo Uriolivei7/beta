@@ -113,7 +113,7 @@ class KimerawebProvider : MainAPI() {
         "Accept" to "application/json",
         "X-Requested-With" to "XMLHttpRequest",
     )
-    
+
     private suspend fun tmdbStills(
         title: String,
         year: Int?,
@@ -216,8 +216,9 @@ class KimerawebProvider : MainAPI() {
         val isMovie = url.contains("/movies/")
         val id = Regex("""-(\d+)/?$""").find(url.removeSuffix("/"))?.groupValues?.get(1)?.toIntOrNull()
             ?: titleJson?.id ?: return null
-        val poster = androidImageUrl(doc.selectFirst("div[data-action='view-image'] img[data-src]")?.attr("data-src"))
-        val backdrop = androidImageUrl(doc.selectFirst("div.image-radial-gdr img[data-src]")?.attr("data-src"))
+        
+        val poster = fixUrlNull(doc.selectFirst("div[data-action='view-image'] img[data-src]")?.attr("data-src"))
+        val backdrop = fixUrlNull(doc.selectFirst("div.image-radial-gdr img[data-src]")?.attr("data-src"))
         val posterEl = doc.selectFirst("div[data-action='view-image'] img[data-src]")
         Log.d("Kimera", "load POSTER=$poster BACKDROP=$backdrop TITLE=$title")
         Log.d("Kimera", "load POSTER_RAW=${posterEl?.attr("data-src")?.take(160)} POSTER_EL=${posterEl?.outerHtml()?.take(200)}")
