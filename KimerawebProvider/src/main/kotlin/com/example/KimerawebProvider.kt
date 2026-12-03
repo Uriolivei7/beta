@@ -138,7 +138,7 @@ class KimerawebProvider : MainAPI() {
         val empty = TmdbInfo(null, null, emptyMap())
         return try {
             val endpoint = if (isMovie) "movie" else "tv"
-            
+
             val queries = linkedMapOf(title to year)
             altNames.map { it.trim() }.filter { it.isNotBlank() && !it.equals(title, ignoreCase = true) }
                 .take(4).forEach { queries[it] = null }
@@ -461,9 +461,10 @@ class KimerawebProvider : MainAPI() {
                 sb.append("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"")
                     .append(t.name.replace("\"", "")).append("\",LANGUAGE=\"")
                     .append(t.lang.replace("\"", "")).append("\",DEFAULT=").append(def)
+                    .append(",AUTOSELECT=YES")
                     .append(",URI=\"").append(t.url).append("\"\n")
             }
-            sb.append("#EXT-X-STREAM-INF:BANDWIDTH=2500000,AUDIO=\"aud\"\n")
+            sb.append("#EXT-X-STREAM-INF:BANDWIDTH=4000000,AUDIO=\"aud\"\n")
             sb.append(plan.videoUrl).append('\n')
             return sb.toString()
         }
@@ -479,6 +480,9 @@ class KimerawebProvider : MainAPI() {
             Log.w("Kimera", "IGCF derive key fallo: ${e.message}")
             null
         }
+
+        private fun cleanIgcfPlaylist(text: String): String =
+            text.lineSequence().filterNot { it.trimStart().startsWith("#EXT-X-IGCF") }.joinToString("\n")
 
         private val PNG_SIG = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
 
@@ -536,12 +540,30 @@ class KimerawebProvider : MainAPI() {
                     }
                 }
                 if (request.url.host != "cloudcdn.sbs") { Log.d("Kimera", "[intercept] no es cloudcdn.sbs (${request.url.host})"); return chain.proceed(request) }
-                if (!request.url.encodedPath.startsWith("/media/stream/")) { Log.d("Kimera", "[intercept] no es /media/stream/*.html"); return chain.proceed(request) }
+                val isPlaylist = request.url.encodedPath.startsWith("/media/video/") ||
+                    request.url.encodedPath.startsWith("/media/stream/")
+                if (!isPlaylist) { Log.d("Kimera", "[intercept] no es playlist"); return chain.proceed(request) }
                 val response = chain.proceed(request)
                 return try {
                     val body = response.body ?: return response
                     val bytes = body.bytes()
                     if (bytes.size < 25) { Log.w("Kimera", "[intercept] body too small len=${bytes.size}"); return response }
+
+                    if (bytes[0] == '#'.toByte()) {
+                        val text = String(bytes, Charsets.UTF_8)
+                        val cleaned = cleanIgcfPlaylist(text)
+                        if (cleaned.length != text.length) {
+                            val mt = "application/vnd.apple.mpegurl".toMediaTypeOrNull()
+                            Log.d("Kimera", "[intercept] playlist limpia len=${text.length}->${cleaned.length} path=${request.url.encodedPath}")
+                            return response.newBuilder()
+                                .removeHeader("Content-Length").removeHeader("Content-Encoding").removeHeader("Content-Type")
+                                .header("Content-Length", cleaned.toByteArray().size.toString())
+                                .header("Content-Type", "application/vnd.apple.mpegurl")
+                                .body(okhttp3.ResponseBody.create(mt, cleaned))
+                                .build()
+                        }
+                        return response
+                    }
                     val key = igcfKeys[extractorLink.url] ?: igcfKeys[extractorLink.url.substringBefore("?")]
                     val unwrapped = unwrapIgcf(bytes, key)
                     if (unwrapped == null) {

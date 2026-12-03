@@ -4989,3 +4989,14 @@ El usuario reporto dos cosas con v12 instalada: (1) "Senor de los Misterios / Lo
 Balance verificado: 172/172 llaves, 441/441 parentesis.
 **Estado**: versiones a **13** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :KimerawebProvider:make --console=plain -q`.
 **Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar: (1) Senor de los Misterios debe traer poster/sinopsis (`TMDB encontrado por alternativo 'Lord of Mysteries'`, id 232230); (2) Goblin debe mostrar pistas de audio y sonar (`[intercept] audio master tracks=2`, segmentos de audio `unwrap ok ... key=true` con `soun/mp4a`). Los titulos sin audio_tracks siguen con un solo link como antes.
+
+### Kimera v14 — master de audio igual al cs3 (02 Dic 2026)
+El usuario confirmo que v13 arreglo los posters de "Senor de los Misterios" (`TMDB encontrado por alternativo 'Guimi Zhi Zhu'`, id 232230, `conPoster=16`) pero Goblin volvio a quedarse cargando sin reproducir al emitir el master sintetico con audio. El log mostraba el master y las playlists de audio (`index.m3u8`) pidiéndose en bucle y **ningun segmento de audio** con `unwrap ok`.
+**Causa**: decompilando `serveMaster` del cs3 con jadx debug se ve que cada `#EXT-X-MEDIA:TYPE=AUDIO` lleva **`AUTOSELECT=YES`** (nuestro master no lo tenia) y que `servePlaylist` **elimina todas las lineas `#EXT-X-IGCF*`** antes de servir cualquier playlist. Sin AUTOSELECT, media3 no selecciona la pista de audio y reintenta el master/playlists indefinidamente.
+**Fix v14**:
+- `audioMaster`: anadido `AUTOSELECT=YES` a cada pista y `BANDWIDTH=4000000` (igual que el cs3).
+- Nuevo `cleanIgcfPlaylist(text)`: quita lineas `#EXT-X-IGCF*`.
+- Interceptor: master `/media/video/` y playlists `/media/stream/` de texto (bytes[0]=='#') se sirven limpias con Content-Type `application/vnd.apple.mpegurl`; los segmentos binarios siguen por `unwrapIgcf`.
+Balance verificado: 178/178 llaves, 466/466 parentesis.
+**Estado**: versiones a **14** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :KimerawebProvider:make --console=plain -q`.
+**Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y reproducir Goblin. Esperado: `[intercept] playlist limpia len=...->...` para el master y las playlists de audio, segmentos de audio con `unwrap ok ... key=true`, pistas seleccionables y audio. Si sigue en bucle, el siguiente paso es taggear las URIs como hace el cs3 (`kmr_m=p`/`kmr_m=s`), que es un cambio mayor.
