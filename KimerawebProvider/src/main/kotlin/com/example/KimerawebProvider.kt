@@ -81,6 +81,8 @@ data class TmdbSeason(val episodes: List<TmdbEpisode>? = null)
 
 data class EpStill(val poster: String, val overview: String?)
 data class TmdbInfo(val poster: String?, val backdrop: String?, val episodes: Map<Pair<Int, Int>, EpStill>)
+data class KimeraAudioTrack(val name: String, val lang: String, val url: String)
+data class KimeraAudioPlan(val videoUrl: String, val tracks: List<KimeraAudioTrack>)
 
 @Serializable
 data class KimeraEpisode(
@@ -128,21 +130,34 @@ class KimerawebProvider : MainAPI() {
         title: String,
         year: Int?,
         isMovie: Boolean,
-        seasons: Set<Int>
+        seasons: Set<Int>,
+        altNames: List<String> = emptyList()
     ): TmdbInfo {
         val tmdbHeaders = browserHeaders + ("Accept" to "application/json")
         val key = "98ae14df2b8d8f8f8136499daf79f0e0"
         val empty = TmdbInfo(null, null, emptyMap())
         return try {
-            val q = URLEncoder.encode(title, "UTF-8")
-            val y = year?.let { "&year=$it" }.orEmpty()
             val endpoint = if (isMovie) "movie" else "tv"
-            val searchUrl = "https://api.themoviedb.org/3/search/$endpoint?api_key=$key&language=es-MX&query=$q$y"
-            val searchJson = app.get(searchUrl, headers = tmdbHeaders, timeout = 15L).text
-            val search = tryParseJson<TmdbSearchResponse>(searchJson)
-            val first = search?.results?.firstOrNull()
+            
+            val queries = linkedMapOf(title to year)
+            altNames.map { it.trim() }.filter { it.isNotBlank() && !it.equals(title, ignoreCase = true) }
+                .take(4).forEach { queries[it] = null }
+            var first: TmdbSearchResult? = null
+            var lastLen = 0
+            for ((query, queryYear) in queries) {
+                val q = URLEncoder.encode(query, "UTF-8")
+                val y = queryYear?.let { "&year=$it" }.orEmpty()
+                val searchUrl = "https://api.themoviedb.org/3/search/$endpoint?api_key=$key&language=es-MX&query=$q$y"
+                val searchJson = app.get(searchUrl, headers = tmdbHeaders, timeout = 15L).text
+                lastLen = searchJson.length
+                first = tryParseJson<TmdbSearchResponse>(searchJson)?.results?.firstOrNull()
+                if (first != null) {
+                    if (query != title) Log.d("Kimera", "TMDB encontrado por alternativo '$query'")
+                    break
+                }
+            }
             val tmdbId = first?.id ?: run {
-                Log.w("Kimera", "TMDB sin id para '$title' (len=${searchJson.length})")
+                Log.w("Kimera", "TMDB sin id para '$title' alt=$altNames (len=$lastLen)")
                 return empty
             }
 
@@ -259,6 +274,7 @@ class KimerawebProvider : MainAPI() {
         val trailerJson = titleJson?.trailer_url?.takeIf { it != "null" && it.isNotBlank() }
         val trailerUrl = trailerJson?.let { fixUrlNull(it) ?: it }
         var tmdbShow: TmdbInfo? = null
+        val altNames = titleJson?.alternate_names?.mapNotNull { it.name } ?: emptyList()
 
         val episodesList = if (isMovie) null else try {
             val seasonsJson = app.get("$mainUrl/api/titles/$id/content?sort=asc&page=1", headers = apiHeaders, timeout = 45L).text
@@ -289,7 +305,7 @@ class KimerawebProvider : MainAPI() {
 
             val missingSeasons = rawEps.filter { it.poster.isNullOrBlank() }.map { it.season }.toSet()
 
-            val tmdb = tmdbInfo(title, year, false, missingSeasons)
+            val tmdb = tmdbInfo(title, year, false, missingSeasons, altNames)
             tmdbShow = tmdb
             val stills = tmdb.episodes
             val all = rawEps.mapIndexed { idx, e ->
@@ -314,7 +330,7 @@ class KimerawebProvider : MainAPI() {
         }
 
         if (isMovie) {
-            if (tmdbShow == null) tmdbShow = tmdbInfo(title, year, true, emptySet())
+            if (tmdbShow == null) tmdbShow = tmdbInfo(title, year, true, emptySet(), altNames)
             return newMovieLoadResponse(title, url, TvType.Movie, url) {
                 this.posterUrl = tmdbShow?.poster ?: poster
                 this.backgroundPosterUrl = tmdbShow?.backdrop ?: backdrop
@@ -394,13 +410,30 @@ class KimerawebProvider : MainAPI() {
                         Log.w("Kimera", "IGCF key fallo videoId=$vid: ${e.message}")
                     }
                 }
+
+                var linkUrl = videoUrl
+                val audioArr = opt.optJSONArray("audio_tracks")
+                val tracks = mutableListOf<KimeraAudioTrack>()
+                if (audioArr != null) for (k in 0 until audioArr.length()) {
+                    val a = audioArr.optJSONObject(k) ?: continue
+                    val pu = a.optString("playlist_url").takeIf { it.isNotBlank() && it != "null" } ?: continue
+                    val an = a.optString("display_name").ifBlank { "Audio" }
+                    val al = a.optString("language_code").ifBlank { "" }
+                    tracks.add(KimeraAudioTrack(an, al, pu))
+                }
+                if (tracks.isNotEmpty() && videoUrl.contains("cloudcdn.sbs")) {
+                    linkUrl = "$videoUrl?kaudio=1"
+                    igcfAudio[linkUrl] = KimeraAudioPlan(videoUrl, tracks)
+                    igcfKeys[videoUrl]?.let { igcfKeys[linkUrl] = it }
+                    Log.d("Kimera", "IGCF audio tracks=${tracks.size} master=$linkUrl")
+                }
                 val serverName = opt.optString("name", "").trim().ifBlank { "Kmv" }
                 val type = opt.optString("type", "hls_storage")
                 val languageSuffix = if (langName != "Default") " ($langName)" else ""
                 callback(newExtractorLink(
                     name,
                     "Kimera - $serverName$languageSuffix",
-                    videoUrl,
+                    linkUrl,
                     if (type.contains("hls", ignoreCase = true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO,
                 ) {
                     this.referer = mainUrl
@@ -416,9 +449,24 @@ class KimerawebProvider : MainAPI() {
         Log.e("Kimera", "loadLinks $data -> emitidos=$count")
         return count > 0
     }
-    
+
     companion object {
         private val igcfKeys = ConcurrentHashMap<String, ByteArray>()
+        private val igcfAudio = ConcurrentHashMap<String, KimeraAudioPlan>()
+
+        private fun audioMaster(plan: KimeraAudioPlan): String {
+            val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n")
+            plan.tracks.forEachIndexed { idx, t ->
+                val def = if (t.lang.equals("es", ignoreCase = true) || idx == 0) "YES" else "NO"
+                sb.append("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"")
+                    .append(t.name.replace("\"", "")).append("\",LANGUAGE=\"")
+                    .append(t.lang.replace("\"", "")).append("\",DEFAULT=").append(def)
+                    .append(",URI=\"").append(t.url).append("\"\n")
+            }
+            sb.append("#EXT-X-STREAM-INF:BANDWIDTH=2500000,AUDIO=\"aud\"\n")
+            sb.append(plan.videoUrl).append('\n')
+            return sb.toString()
+        }
 
         private fun deriveIgcfKey(token: String, videoId: String): ByteArray? = try {
             val obf = Base64.decode(token, Base64.DEFAULT)
@@ -472,6 +520,21 @@ class KimerawebProvider : MainAPI() {
                 val request = chain.request()
                 val url = request.url.toString()
                 Log.d("Kimera", "[intercept] path=${request.url.encodedPath}")
+                if (request.url.host == "cloudcdn.sbs" && request.url.queryParameter("kaudio") == "1") {
+                    val plan = igcfAudio[extractorLink.url]
+                    if (plan != null) {
+                        val master = audioMaster(plan)
+                        val mt = "application/vnd.apple.mpegurl".toMediaTypeOrNull()
+                        Log.d("Kimera", "[intercept] audio master tracks=${plan.tracks.size} len=${master.length}")
+                        val upstream = chain.proceed(request)
+                        return upstream.newBuilder()
+                            .removeHeader("Content-Length").removeHeader("Content-Encoding").removeHeader("Content-Type")
+                            .header("Content-Length", master.toByteArray().size.toString())
+                            .header("Content-Type", "application/vnd.apple.mpegurl")
+                            .body(okhttp3.ResponseBody.create(mt, master))
+                            .build()
+                    }
+                }
                 if (request.url.host != "cloudcdn.sbs") { Log.d("Kimera", "[intercept] no es cloudcdn.sbs (${request.url.host})"); return chain.proceed(request) }
                 if (!request.url.encodedPath.startsWith("/media/stream/")) { Log.d("Kimera", "[intercept] no es /media/stream/*.html"); return chain.proceed(request) }
                 val response = chain.proceed(request)
@@ -479,7 +542,7 @@ class KimerawebProvider : MainAPI() {
                     val body = response.body ?: return response
                     val bytes = body.bytes()
                     if (bytes.size < 25) { Log.w("Kimera", "[intercept] body too small len=${bytes.size}"); return response }
-                    val key = igcfKeys[extractorLink.url]
+                    val key = igcfKeys[extractorLink.url] ?: igcfKeys[extractorLink.url.substringBefore("?")]
                     val unwrapped = unwrapIgcf(bytes, key)
                     if (unwrapped == null) {
                         Log.w("Kimera", "[intercept] sin IGCF head=${bytes.take(12).joinToString(",") { "%02X".format(it) }} key=${key != null} path=${request.url.encodedPath}")

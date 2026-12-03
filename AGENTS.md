@@ -4976,3 +4976,16 @@ El usuario pregunto si el "Goblin se queda cargando" era cosa del servidor. **No
 Balance verificado: 154/154 llaves, 371/371 parentesis.
 **Estado**: versiones a **12** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :KimerawebProvider:make --console=plain -q`.
 **Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y reproducir Goblin T1E1. Esperado: `IGCF key videoId=9355 ... key=16`, `[intercept] unwrap ok len=919->844 key=true` para el init y los segmentos, y reproduccion sin el bucle de reintentos del mismo `.png`. Merlin/To Be Hero X siguen por la rama IGCF1 (`<!--`), sin cambios.
+
+### Kimera v13 — audio separado + titulos alternativos TMDB (02 Dic 2026)
+El usuario reporto dos cosas con v12 instalada: (1) "Senor de los Misterios / Lord of Misterio" sin ningun poster; (2) Goblin reproduce pero sin audio.
+**Hallazgo 1 (TMDB)**: log `TMDB sin id para 'Senor de los Misterios' (len=57)`. El sitio tiene el titulo en espanol, pero `script[data-element=title-data]` trae `alternate_names: [{"name":"Guimi Zhi Zhu"},{"name":"Lord of Mysteries"}]` (verificado en `/donghuas/senor-de-los-misterios-523`). TMDB con `query=Lord of Mysteries` devuelve id **232230** con poster/backdrop. Nuestro provider ya tenia `KimeraTitle.alternate_names` pero no lo usaba.
+**Hallazgo 2 (audio)**: el init fMP4 de Goblin descifrado (844 B) tiene `vide`/`avc1` pero **no** `soun`/`mp4a`; el master tampoco trae `#EXT-X-MEDIA`. El `#content-data` del episodio trae `audio_tracks` con `track_mode=separated`: espanol (default) `https://cloudcdn.sbs/media/stream/audio/e90566c716d0f2411deddc110bc6c520/index.m3u8` y coreano. Verificado con Node: la MISMA clave IGCF (`aecb8ec1...`) descifra el init de audio `.jpg` (offset 20, IGCF2) -> `ftypiso5` + `moov` con `soun`/`mp4a`. Es decir el audio existe, solo habia que referenciarlo.
+**Fix v13 (`KimerawebProvider.kt`)**:
+- `tmdbInfo` gana `altNames`: prueba el titulo (con year) y hasta 4 alternativos (sin year) hasta encontrar id; log `TMDB encontrado por alternativo '...'`. `load()` pasa `titleJson?.alternate_names`.
+- Nuevos `KimeraAudioTrack`/`KimeraAudioPlan` y `igcfAudio` map. `loadLinks` lee `audio_tracks`, guarda el plan y emite la URL `$videoUrl?kaudio=1`.
+- `audioMaster(plan)` genera `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME/LANGUAGE/DEFAULT/URI...` + `#EXT-X-STREAM-INF:...,AUDIO="aud"` + video absoluto.
+- Interceptor: si `kaudio=1`, sirve ese master con Content-Type `application/vnd.apple.mpegurl`. Normaliza la key con `?: igcfKeys[url.substringBefore("?")]` para que los segmentos de audio (que caen bajo `/media/stream/audio/`) usen la misma clave.
+Balance verificado: 172/172 llaves, 441/441 parentesis.
+**Estado**: versiones a **13** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :KimerawebProvider:make --console=plain -q`.
+**Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar: (1) Senor de los Misterios debe traer poster/sinopsis (`TMDB encontrado por alternativo 'Lord of Mysteries'`, id 232230); (2) Goblin debe mostrar pistas de audio y sonar (`[intercept] audio master tracks=2`, segmentos de audio `unwrap ok ... key=true` con `soun/mp4a`). Los titulos sin audio_tracks siguen con un solo link como antes.
