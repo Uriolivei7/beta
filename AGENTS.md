@@ -4961,3 +4961,18 @@ El usuario confirmo que v10 arreglo episodios (`conPoster=65 conDesc=14`) pero e
 Balance verificado: 136/136 llaves, 312/312 parentesis, 0 referencias a `tmdbStills`.
 **Estado**: versiones a **11** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :KimerawebProvider:make --console=plain -q`.
 **Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y abrir Merlin. Esperado en log: `TMDB id=7225 ... poster=https://image.tmdb.org/t/p/original/... backdrop=https://image.tmdb.org/t/p/original/...` y el poster visible en el detalle; los episodios deben seguir con 65 posters y sus sinopsis. Si TMDB no trae poster/backdrop para algun titulo, cae a la URL original de la web (comportamiento anterior).
+
+### Kimera v12 — soporte IGCF2 (PNG/JPG cifrado) para Goblin (02 Dic 2026)
+El usuario pregunto si el "Goblin se queda cargando" era cosa del servidor. **No**: verificado en vivo.
+- El master `https://cloudcdn.sbs/media/video/9355` trae `#EXT-X-IGCF-KEY:URI="/api/content/video/9355/key"` + `#EXT-X-MAP:...png` y segmentos `.png`/`.jpg` con `#EXT-X-IGCF-PTS/SIZE` (formato IGCF2), distinto al `<!--IGCF1...-->` de Merlin/To Be Hero X.
+- El endpoint relativo resuelve contra `kimeraweb.com` (no cloudcdn): `GET https://kimeraweb.com/api/content/video/9355/key` -> `{"s":true,"t":"pCX76BvHjFIdASxXMPemFA=="}`.
+- Descargado el init `a11eb539...png` (919 B): cabecera PNG real 1x1 + `IGCF2` en offset 41, index=-1, length=844.
+- **Descifrado verificado con Node** (`kimera_igcf2_test.js`): key = `Base64(token) XOR SHA-256("kmr_sec_stream_v2_9355")` (16 bytes) -> `aecb8ec1b0c884a72cdc89ce19e0c5d6`; AES-128-CTR con iv[0..11]=0xFF (index<0) y iv[12..15]=index -> 844 B con `ftypiso5` + `moov` (fMP4 valido). El servidor entrega datos correctos; nuestro interceptor solo stripaba `<!--IGCF1`.
+- Recuperado `deobfuscateKey`/`unwrap` del DEX re-decompilando con jadx `--comments-level debug` (JAVA_HOME de Android Studio jbr).
+**Fix v12 (`KimerawebProvider.kt`)**:
+- `companion object` con `igcfKeys` (ConcurrentHashMap url->key), `deriveIgcfKey(token, videoId)` y `unwrapIgcf(bytes, key)` (PNG->offset 41, JPG->20, `<!--`->4; IGCF1 devuelve payload; IGCF2 AES-CTR con iv segun index; fail-open si no hay key).
+- `loadLinks`: para cada `/media/video/{id}` pide el token a `$mainUrl/api/content/video/{id}/key`, deriva la clave y la guarda en `igcfKeys[videoUrl]`. Log `IGCF key videoId=... token=... key=16`.
+- Interceptor usa `igcfKeys[extractorLink.url]` y `unwrapIgcf`; log `[intercept] unwrap ok len=...->... key=true`; mantiene `application/octet-stream` y fail-open.
+Balance verificado: 154/154 llaves, 371/371 parentesis.
+**Estado**: versiones a **12** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :KimerawebProvider:make --console=plain -q`.
+**Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y reproducir Goblin T1E1. Esperado: `IGCF key videoId=9355 ... key=16`, `[intercept] unwrap ok len=919->844 key=true` para el init y los segmentos, y reproduccion sin el bucle de reintentos del mismo `.png`. Merlin/To Be Hero X siguen por la rama IGCF1 (`<!--`), sin cambios.

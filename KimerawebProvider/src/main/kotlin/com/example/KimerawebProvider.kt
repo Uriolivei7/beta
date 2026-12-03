@@ -16,7 +16,14 @@ import org.jsoup.nodes.Element
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Response
+import android.util.Base64
 import java.net.URLEncoder
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 @Serializable
 data class KimeraTitle(
@@ -281,7 +288,7 @@ class KimerawebProvider : MainAPI() {
             }
 
             val missingSeasons = rawEps.filter { it.poster.isNullOrBlank() }.map { it.season }.toSet()
-            
+
             val tmdb = tmdbInfo(title, year, false, missingSeasons)
             tmdbShow = tmdb
             val stills = tmdb.episodes
@@ -371,6 +378,22 @@ class KimerawebProvider : MainAPI() {
                 val ready = opt.optBoolean("ready", true)
                 if (!ready) continue
                 val videoUrl = opt.optString("url")?.takeIf { it.isNotBlank() && it != "null" } ?: continue
+
+                Regex("""/media/video/(\d+)""").find(videoUrl)?.groupValues?.get(1)?.let { vid ->
+                    try {
+                        val keyJson = app.get(
+                            "$mainUrl/api/content/video/$vid/key",
+                            headers = browserHeaders + ("Accept" to "application/json"),
+                            timeout = 15L
+                        ).text
+                        val token = JSONObject(keyJson).optString("t").takeIf { it.isNotBlank() && it != "null" }
+                        val derived = token?.let { deriveIgcfKey(it, vid) }
+                        if (derived != null) igcfKeys[videoUrl] = derived
+                        Log.d("Kimera", "IGCF key videoId=$vid token=${token != null} key=${derived?.size ?: 0}")
+                    } catch (e: Exception) {
+                        Log.w("Kimera", "IGCF key fallo videoId=$vid: ${e.message}")
+                    }
+                }
                 val serverName = opt.optString("name", "").trim().ifBlank { "Kmv" }
                 val type = opt.optString("type", "hls_storage")
                 val languageSuffix = if (langName != "Default") " ($langName)" else ""
@@ -393,11 +416,54 @@ class KimerawebProvider : MainAPI() {
         Log.e("Kimera", "loadLinks $data -> emitidos=$count")
         return count > 0
     }
+    
+    companion object {
+        private val igcfKeys = ConcurrentHashMap<String, ByteArray>()
 
-    // ------------------------------------------------------------------
-    // Interceptor: el CDN sirve init+segmentos fMP4 con un prefijo `<!--IGCF1` (22 bytes).
-    // Lo quitamos para que ExoPlayer obtenga un MP4 fragment limpio reproducible.
-    // ------------------------------------------------------------------
+        private fun deriveIgcfKey(token: String, videoId: String): ByteArray? = try {
+            val obf = Base64.decode(token, Base64.DEFAULT)
+            val mask = MessageDigest.getInstance("SHA-256")
+                .digest(("kmr_sec_stream_v2_$videoId").toByteArray(Charsets.UTF_8))
+            val out = ByteArray(obf.size)
+            for (i in obf.indices) out[i] = (obf[i].toInt() xor mask[i].toInt()).toByte()
+            out
+        } catch (e: Exception) {
+            Log.w("Kimera", "IGCF derive key fallo: ${e.message}")
+            null
+        }
+
+        private val PNG_SIG = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
+
+        private fun unwrapIgcf(bytes: ByteArray, key: ByteArray?): ByteArray? {
+            val off = when {
+                bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(PNG_SIG) -> 41
+                bytes.size >= 2 && bytes[0] == (-1).toByte() && bytes[1] == (-40).toByte() -> 20
+                bytes.size >= 4 && String(bytes, 0, 4, Charsets.UTF_8) == "<!--" -> 4
+                else -> return null
+            }
+            if (bytes.size < off + 18) return null
+            val magic = String(bytes, off, 5, Charsets.US_ASCII)
+            if (magic != "IGCF1" && magic != "IGCF2") return null
+            val index = ByteBuffer.wrap(bytes, off + 6, 4).int
+            val length = ByteBuffer.wrap(bytes, off + 10, 4).int.toLong() and 0xffffffffL
+            val start = off + 18
+            if (length < 0 || start + length > bytes.size) return null
+            val payload = bytes.copyOfRange(start, (start + length).toInt())
+            if (magic == "IGCF1") return payload
+            if (key == null) return null
+            val iv = ByteArray(16)
+            if (index < 0) for (i in 0 until 12) iv[i] = 0xff.toByte()
+            ByteBuffer.wrap(iv).putInt(12, index)
+            return try {
+                val cipher = Cipher.getInstance("AES/CTR/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+                cipher.doFinal(payload)
+            } catch (e: Exception) {
+                Log.w("Kimera", "IGCF2 decrypt fallo: ${e.message}")
+                null
+            }
+        }
+    }
 
     @Suppress("ObjectLiteralToLambda")
     override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? {
@@ -413,18 +479,21 @@ class KimerawebProvider : MainAPI() {
                     val body = response.body ?: return response
                     val bytes = body.bytes()
                     if (bytes.size < 25) { Log.w("Kimera", "[intercept] body too small len=${bytes.size}"); return response }
-                    val head = String(bytes, 0, 9, Charsets.UTF_8)
-                    val tail = String(bytes, bytes.size - 3, 3, Charsets.UTF_8)
-                    if (head != "<!--IGCF1" || tail != "-->") { Log.w("Kimera", "[intercept] no prefix/tail match head=${bytes.take(16).joinToString(",") { "%02X".format(it) }} tail=${bytes.takeLast(6).joinToString(",") { "%02X".format(it) }}"); return response }
-                    val stripped = bytes.copyOfRange(22, bytes.size - 3)
-                    Log.d("Kimera", "[intercept] strip ok len=${bytes.size}->${stripped.size} path=${request.url.encodedPath}")
+                    val key = igcfKeys[extractorLink.url]
+                    val unwrapped = unwrapIgcf(bytes, key)
+                    if (unwrapped == null) {
+                        Log.w("Kimera", "[intercept] sin IGCF head=${bytes.take(12).joinToString(",") { "%02X".format(it) }} key=${key != null} path=${request.url.encodedPath}")
+                        return response
+                    }
+                    Log.d("Kimera", "[intercept] unwrap ok len=${bytes.size}->${unwrapped.size} key=${key != null} path=${request.url.encodedPath}")
                     val contentType = "application/octet-stream".toMediaTypeOrNull()
                     response.newBuilder()
                         .removeHeader("Content-Length")
+                        .removeHeader("Content-Encoding")
                         .removeHeader("Content-Type")
-                        .header("Content-Length", stripped.size.toString())
+                        .header("Content-Length", unwrapped.size.toString())
                         .header("Content-Type", "application/octet-stream")
-                        .body(okhttp3.ResponseBody.create(contentType, stripped))
+                        .body(okhttp3.ResponseBody.create(contentType, unwrapped))
                         .build()
                 } catch (e: Exception) {
                     Log.w("Kimera", "[intercept] error: ${e.message}")
