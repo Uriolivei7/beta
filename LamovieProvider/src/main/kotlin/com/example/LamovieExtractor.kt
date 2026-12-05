@@ -9,6 +9,7 @@ class Vimeos : ExtractorApi() {
     override val name = "Vimeos"
     override val mainUrl = "https://vimeos.net"
     override val requiresReferer = true
+    private val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
     override suspend fun getUrl(
         url: String,
@@ -17,16 +18,48 @@ class Vimeos : ExtractorApi() {
         callback: (ExtractorLink) -> Unit
     ) {
         val embedUrl = getEmbedUrl(url)
-        val response = app.get(embedUrl, referer = "https://vimeos.net/")
-        val res = response.text
+        val first = app.get(embedUrl, referer = "$mainUrl/", headers = mapOf("User-Agent" to UA))
+        var res = first.text
 
-        val unpackedJs = unpackJs(response.document) ?: res
+        // Vimeos sirve un challenge PG: un form que se auto-envia por JS. OkHttp no lo ejecuta.
+        // Verificado: POST con Origin/Referer propios devuelve 200 con el player real.
+        if (res.contains("name=\"pg_challenge\"") || res.contains("Loading video")) {
+            val fields = Regex("""name="([^"]+)"\s+value="([^"]*)"""")
+                .findAll(res).associate { it.groupValues[1] to it.groupValues[2] }
+            if (fields["pg_challenge"] != null) {
+                try {
+                    val post = app.post(
+                        embedUrl,
+                        referer = embedUrl,
+                        headers = mapOf(
+                            "Origin" to mainUrl,
+                            "User-Agent" to UA,
+                            "Content-Type" to "application/x-www-form-urlencoded",
+                        ),
+                        data = fields
+                    )
+                    res = post.text
+                    Log.d("LaMovie", "Logs: Vimeos challenge code=${post.code} len=${res.length}")
+                } catch (e: Exception) {
+                    Log.e("LaMovie", "Logs: Vimeos challenge fallo: ${e.message}")
+                }
+            }
+        }
+
+        val unpackedJs = unpackJs(org.jsoup.Jsoup.parse(res, embedUrl)) ?: res
+        if (!unpackedJs.contains("file:") && !unpackedJs.contains("m3u8")) {
+            Log.w("LaMovie", "Logs: Vimeos sin m3u8 en HTML len=${res.length} eval=${unpackedJs.contains("eval(function")} xvs=${res.contains("data-xvs-file-id")}")
+        }
 
         extractSubsFromUnpacked(unpackedJs, subtitleCallback)
 
-        Regex("""file:\s*"([^"]+\.m3u8[^"]*)"""").find(unpackedJs)?.groupValues?.get(1)?.let { link ->
-            val cleanLink = link.replace("\\/", "/")
-            val finalLink = if (cleanLink.startsWith("http")) cleanLink else "https:$cleanLink"
+        val sources = mutableSetOf<String>()
+        Regex("""file:\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""").findAll(unpackedJs)
+            .forEach { sources.add(it.groupValues[1].replace("\\/", "/")) }
+        Regex("""https?://[^"'\s<>]+?\.m3u8[^"'\s<>]*""").findAll(unpackedJs)
+            .forEach { sources.add(it.value.replace("\\/", "/")) }
+        sources.filter { it.isNotBlank() }.forEach { link ->
+            val finalLink = if (link.startsWith("http")) link else "https:$link"
             M3u8Helper.generateM3u8(this.name, finalLink, "$mainUrl/").forEach(callback)
         }
     }

@@ -5000,3 +5000,20 @@ El usuario confirmo que v13 arreglo los posters de "Senor de los Misterios" (`TM
 Balance verificado: 178/178 llaves, 466/466 parentesis.
 **Estado**: versiones a **14** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :KimerawebProvider:make --console=plain -q`.
 **Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y reproducir Goblin. Esperado: `[intercept] playlist limpia len=...->...` para el master y las playlists de audio, segmentos de audio con `unwrap ok ... key=true`, pistas seleccionables y audio. Si sigue en bucle, el siguiente paso es taggear las URIs como hace el cs3 (`kmr_m=p`/`kmr_m=s`), que es un cambio mayor.
+
+### LamovieProvider v2 — "enlaces no encontrados" (05 Dic 2026)
+El usuario reporto "enlaces no encontrados" en La.Movie. Verificado desde PC:
+- El API funciona: `GET /wp-api/v1/listing/movies` devuelve posts con `_id` numerico; `GET /wp-api/v1/player?postId=104995&demo=0` devuelve 200 con 2 embeds.
+- El JSON del player trae ~15 campos extra por embed (`format`, `language`, `provider`, `quality`, `sid`, `lang`...) pero `PlayerData`/`EmbedItem` NO tenian `@JsonIgnoreProperties(ignoreUnknown = true)` (si el mapper del host falla, `parseJson` lanza -> embeds vacios).
+- Los embeds son `vimeos.net/embed-<code>.html` y `videoapp.zip/e/movie/<id>`; el segundo es solo un iframe al MISMO vimeos.net con un JWT `?cf=`. No hay hosts alternativos en la muestra (5 peliculas).
+- vimeos.net sirve un challenge PG (form auto-enviado: `pg_challenge`, `pg_credential`, `pg_fight_ticket`). POST directo sin headers -> 403; **POST con `Origin: https://vimeos.net` + `Referer` propio -> 200** con el player real (`data-xvs-file-id`, 2518 B). Verificado con Node (`lamovie_pg_matrix.js`, `lamovie_pg_final.js`).
+- El player real NO trae `file:`/`m3u8` en claro: usa scripts `/la/video_embed.js`, `/xd/xd.js`, `/la/add.js` y un estado `data-xvs-enc-status=1`. Su URL de video no quedo resuelta con HTTP plano.
+- Para series, `/player?postId=<idSerie>` da 400 `Invalid post type`; con el `_id` del EPISODIO (`105058`) da 200 con los mismos 2 embeds. El provider ya usa el id del episodio, asi que esa parte esta bien.
+**Fix v2 (`LamovieProvider.kt`, `LamovieExtractor.kt`)**:
+- `@JsonIgnoreProperties(ignoreUnknown = true)` en `PlayerResponse`, `PlayerData`, `EmbedItem`; log de parseo y cantidad de embeds/downloads.
+- `loadLinks` ya NO devuelve `true` invariantemente: acumula links, los re-emite con `source = name` (para el interceptor), loguea `emitidos=N` y devuelve `collected.isNotEmpty()`.
+- `loadExtractor` NO invoca extractores registrados por plugin: ahora `vimeos.net` llama directo a `Vimeos()` y `goodstream` a `GoodstreamExtractor()`.
+- `Vimeos.getUrl` resuelve el challenge PG con POST (`Origin`/`Referer` propios + `data = fields`) y busca m3u8/mp4 en el HTML y en JS desempaquetado; log de diagnostico `Vimeos sin m3u8 ... len=... xvs=...`.
+- `build.gradle.kts` ya estaba en 2; `plugins.json` sincronizado 1 -> 2 (85 entradas).
+Balance llaves OK en ambos .kt (103/103 y 31/31); el desbalance de parentesis en el conteo simple son falsos positivos de los strings "eval(function...". Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :LamovieProvider:make --console=plain -q`.
+**Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar. Esperado en log: `player embeds=2`, `Vimeos challenge code=200 len=2518`, y [`Vimeos sin m3u8 ...`] si el player sigue sin exponer la URL. Si aparece ese ultimo mensaje, el video de vimeos.net requiere ejecutar el JS del player (WebView) y no hay fix con HTTP plano; comunicar al usuario antes de intentarlo.
