@@ -5017,3 +5017,17 @@ El usuario reporto "enlaces no encontrados" en La.Movie. Verificado desde PC:
 - `build.gradle.kts` ya estaba en 2; `plugins.json` sincronizado 1 -> 2 (85 entradas).
 Balance llaves OK en ambos .kt (103/103 y 31/31); el desbalance de parentesis en el conteo simple son falsos positivos de los strings "eval(function...". Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :LamovieProvider:make --console=plain -q`.
 **Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar. Esperado en log: `player embeds=2`, `Vimeos challenge code=200 len=2518`, y [`Vimeos sin m3u8 ...`] si el player sigue sin exponer la URL. Si aparece ese ultimo mensaje, el video de vimeos.net requiere ejecutar el JS del player (WebView) y no hay fix con HTTP plano; comunicar al usuario antes de intentarlo.
+
+### LamovieProvider v3 — master HLS de Vimeos (05 Dic 2026)
+El log del usuario con v2 confirmo que el parseo y el challenge funcionaban: `player embeds=2 downloads=6`, `Vimeos challenge code=200 len=10011`, 3 VTT detectados, pero `loadLinks emitidos=0`.
+Verificado desde PC descargando el embed `2qsl1l3as1i8`:
+- El packer Dean Edwards NO contiene la URL del video: `sources:[{file:window.xvsPlayback.url, onXhrOpen:window.xvsPlayback.onXhrOpen}]`.
+- La URL SI esta en el HTML crudo: `window.xvsPlayback = XVSPlaybackGuard.create({"url":"https://p9.vimeos.zip/hls2/pg/.../master.m3u8?pg=...&pt=...","credential":"57418..."})`.
+- `/js/xvs-playback-guard-02p.js` revela el header: `xhr.setRequestHeader('X-XVS-Playback', grant.credential)`.
+- Verificado: GET al master sin header -> 403 (146 B); con `X-XVS-Playback: <credential>` -> **200, 6002 B, empieza con `#EXTM3U`**, con `#EXT-X-MEDIA:TYPE=AUDIO` (Español default) y variantes de video.
+**Fix v3 (`LamovieExtractor.kt`)**:
+- `Vimeos.getUrl` extrae `"url":"...m3u8..."` y `"credential":"..."` del HTML crudo (no del packer) y emite el master con `M3u8Helper.generateM3u8(name, master, "$mainUrl/", headers = mapOf("User-Agent" to UA, "X-XVS-Playback" to credential))`.
+- Si no hay master, log `Vimeos sin master ni m3u8 len=... xvs=...`.
+- Los subtitulos ya se emitian desde el packer (3 VTT); se conservan.
+- Versiones a **3** (`build.gradle.kts` + `plugins.json`, 85 entradas). Balance llaves 38/38. Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :LamovieProvider:make --console=plain -q`.
+**Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar. Esperado: `Logs: Vimeos master len=... cred=...`, `loadLinks emitidos>=1` y reproduccion con audio (el master trae pistas espanol/ingles/portugues).

@@ -347,7 +347,7 @@ class LamovieProvider : MainAPI() {
             }
             Log.d(TAG, "Logs: Procesando $target")
             try {
-                // loadExtractor solo consulta los extractores nativos de CloudStream.
+                
                 when {
                     target.contains("vimeos.net") -> Vimeos().getUrl(target, "$mainUrl/", safeSubCallback, collect)
                     target.contains("goodstream") -> GoodstreamExtractor().getUrl(target, "$mainUrl/", safeSubCallback, collect)

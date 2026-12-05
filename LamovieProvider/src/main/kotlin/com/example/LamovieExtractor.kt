@@ -21,8 +21,6 @@ class Vimeos : ExtractorApi() {
         val first = app.get(embedUrl, referer = "$mainUrl/", headers = mapOf("User-Agent" to UA))
         var res = first.text
 
-        // Vimeos sirve un challenge PG: un form que se auto-envia por JS. OkHttp no lo ejecuta.
-        // Verificado: POST con Origin/Referer propios devuelve 200 con el player real.
         if (res.contains("name=\"pg_challenge\"") || res.contains("Loading video")) {
             val fields = Regex("""name="([^"]+)"\s+value="([^"]*)"""")
                 .findAll(res).associate { it.groupValues[1] to it.groupValues[2] }
@@ -52,6 +50,20 @@ class Vimeos : ExtractorApi() {
         }
 
         extractSubsFromUnpacked(unpackedJs, subtitleCallback)
+
+        val masterUrl = Regex(""""url":"(https?:[^"]+\.m3u8[^"]*)"""").find(res)
+            ?.groupValues?.get(1)?.replace("\\/", "/")
+        val credential = Regex(""""credential":"([^"]+)"""").find(res)
+            ?.groupValues?.get(1)
+        if (!masterUrl.isNullOrBlank() && !credential.isNullOrBlank()) {
+            Log.d("LaMovie", "Logs: Vimeos master len=${masterUrl.length} cred=${credential.take(8)}")
+            M3u8Helper.generateM3u8(
+                this.name, masterUrl, "$mainUrl/",
+                headers = mapOf("User-Agent" to UA, "X-XVS-Playback" to credential)
+            ).forEach(callback)
+        } else if (!unpackedJs.contains("file:") && !unpackedJs.contains("m3u8")) {
+            Log.w("LaMovie", "Logs: Vimeos sin master ni m3u8 len=${res.length} xvs=${res.contains("data-xvs-file-id")}")
+        }
 
         val sources = mutableSetOf<String>()
         Regex("""file:\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""").findAll(unpackedJs)
