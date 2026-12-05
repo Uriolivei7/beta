@@ -6,6 +6,10 @@ import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Element
 
 class Vimeos : ExtractorApi() {
+    companion object {
+        // Credencial del master, la necesita el interceptor en TODAS las peticiones (master + segmentos).
+        val creds = java.util.concurrent.ConcurrentHashMap<String, String>()
+    }
     override val name = "Vimeos"
     override val mainUrl = "https://vimeos.net"
     override val requiresReferer = true
@@ -57,10 +61,13 @@ class Vimeos : ExtractorApi() {
             ?.groupValues?.get(1)
         if (!masterUrl.isNullOrBlank() && !credential.isNullOrBlank()) {
             Log.d("LaMovie", "Logs: Vimeos master len=${masterUrl.length} cred=${credential.take(8)}")
-            M3u8Helper.generateM3u8(
-                this.name, masterUrl, "$mainUrl/",
-                headers = mapOf("User-Agent" to UA, "X-XVS-Playback" to credential)
-            ).forEach(callback)
+
+            creds[masterUrl] = credential
+            callback(newExtractorLink(name, name, masterUrl, ExtractorLinkType.M3U8) {
+                this.referer = "$mainUrl/"
+                this.headers = mapOf("User-Agent" to UA, "X-XVS-Playback" to credential)
+                this.quality = Qualities.Unknown.value
+            })
         } else if (!unpackedJs.contains("file:") && !unpackedJs.contains("m3u8")) {
             Log.w("LaMovie", "Logs: Vimeos sin master ni m3u8 len=${res.length} xvs=${res.contains("data-xvs-file-id")}")
         }

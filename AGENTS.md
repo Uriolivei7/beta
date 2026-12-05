@@ -5031,3 +5031,13 @@ Verificado desde PC descargando el embed `2qsl1l3as1i8`:
 - Los subtitulos ya se emitian desde el packer (3 VTT); se conservan.
 - Versiones a **3** (`build.gradle.kts` + `plugins.json`, 85 entradas). Balance llaves 38/38. Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :LamovieProvider:make --console=plain -q`.
 **Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar. Esperado: `Logs: Vimeos master len=... cred=...`, `loadLinks emitidos>=1` y reproduccion con audio (el master trae pistas espanol/ingles/portugues).
+
+### LamovieProvider v4 — timeout intermitente + freeze (05 Dic 2026)
+El usuario confirmo que v3 funciona en un titulo (`emitidos=5`, reproduce fluido) pero en otro (High School Musical 3, id 51310) el primer intento dio `Vimeos master len=355` -> `SocketTimeoutException: timeout` -> `emitidos=0` ("enlaces no encontrados"); al segundo intento `emitidos=3`, reproduce pero se congela cada ciertos segundos.
+**Causa 1 (enlaces no encontrados intermitente)**: `M3u8Helper.generateM3u8` hace un GET al master DENTRO de `loadLinks`. Si el CDN `p9.vimeos.zip` tarda, el timeout tira todos los enlaces.
+**Causa 2 (freeze)**: el header `X-XVS-Playback` lo llevaban solo los ExtractorLink generados; ademas el interceptor del provider ponia `Connection: close` en TODAS las peticiones, forzando una nueva conexion TLS por segmento en un CDN ya lento.
+**Fix v4**:
+- `Vimeos.getUrl` ya NO usa `M3u8Helper.generateM3u8`: emite `newExtractorLink(name, name, masterUrl, M3U8)` directo con headers/referer. Cero fetches extra en `loadLinks`. Guarda la credencial en `Vimeos.creds[masterUrl]`.
+- `getVideoInterceptor` inyecta `X-XVS-Playback` desde `Vimeos.creds[extractorLink.url]` en TODA peticion a `vimeos.zip`/`vimeos.net` (master + segmentos), y NO pone `Connection: close` en esos hosts (sigue en los demas). Log `intercept vimeos path=... cred=true`.
+- Versiones a **4** (`build.gradle.kts` + `plugins.json`, 85 entradas). Balance llaves 107/107 y 39/39. Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :LamovieProvider:make --console=plain -q`.
+**Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar el titulo que fallaba. Esperado: `emitidos>0` al PRIMER intento (sin SocketTimeoutException) y `intercept vimeos path=/hls2/... cred=true` para cada segmento. Si aun se congela con el header en todos los segmentos, es throttle/ancho de banda del CDN `p9.vimeos.zip` (veredicto igual que acek-cdn/UniqueStream), no arreglable desde el plugin.

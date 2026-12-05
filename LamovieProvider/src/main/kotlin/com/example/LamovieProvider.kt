@@ -36,11 +36,20 @@ class LamovieProvider : MainAPI() {
                     builder.header("Referer", ref)
                 }
 
+                val isVimeos = url.contains("vimeos.zip") || url.contains("vimeos.net")
                 builder.header("User-Agent", USER_AGENT)
-                    .header("Connection", "close")
                     .header("Cache-Control", "no-cache, no-store, must-revalidate")
                     .header("Pragma", "no-cache")
                     .header("Expires", "0")
+                // El CDN de Vimeos exige X-XVS-Playback en CADA peticion (master y segmentos).
+                // Sin el header da 403; Connection: close solo empeora su latencia.
+                if (isVimeos) {
+                    val cred = Vimeos.creds[extractorLink.url]
+                    if (!cred.isNullOrBlank()) builder.header("X-XVS-Playback", cred)
+                    Log.d(TAG, "intercept vimeos path=${request.url.encodedPath} cred=${!cred.isNullOrBlank()}")
+                } else {
+                    builder.header("Connection", "close")
+                }
 
                 return chain.proceed(builder.build())
             }
@@ -347,7 +356,7 @@ class LamovieProvider : MainAPI() {
             }
             Log.d(TAG, "Logs: Procesando $target")
             try {
-                
+
                 when {
                     target.contains("vimeos.net") -> Vimeos().getUrl(target, "$mainUrl/", safeSubCallback, collect)
                     target.contains("goodstream") -> GoodstreamExtractor().getUrl(target, "$mainUrl/", safeSubCallback, collect)
