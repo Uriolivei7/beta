@@ -5052,3 +5052,14 @@ El WebView de la app no tenia ese header porque nuestro `kickJs` hace su propio 
 **Versiones**: 46 -> **47** (`build.gradle.kts` + `plugins.json`, 85 entradas). El desbalance de llaves del conteo simple es preexistente (HEAD 547/548, ahora 571/572, mismo +1) y el checker con raw strings da falsos positivos; no fue introducido por este cambio. Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q`.
 **Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar. Esperado en log: `[WV] kick(fase 1) -> captured` y `[WV] servidores resueltos: N -> [...]`, sin `Render proof required`. Si el boton real no dispara el fetch, el fallback propio seguira dando 403 y habra que capturar tambien `XMLHttpRequest` o buscar el nombre de la funcion global del sitio.
 **SEGURIDAD**: el usuario pego cookies completas (cf_clearance, XSRF-TOKEN, session) en el chat; no guardar ni reimprimir valores, solo nombres/presencia. Recomendar renovar sesion.
+
+### SoloLatinoProvider v48 — XHR + diagnostico del render shield (05 Dic 2026)
+El usuario encontro la funcion real en el bundle de sololatino:
+`s = Math.floor((Date.now() + (window._slOff||0))/60000); X-SL-Render = _slH(t+':'+s+':sololatino_render_shield_2026').substring(0,16)`, aplicada por `N()` a `/api/player-url` y `/api/player-embed` cuando el body tiene `t`.
+Probado con Node: SHA-256/SHA-1/MD5/SHA-512 del string con los minutos de los curls (±3) NO reproducen `8a24f25169706884` -> falta `window._slOff` (offset anti-tamper) y/o `_slH` no es hash estandar. No se replica: se captura la peticion real del sitio.
+**Fix v48 (`SoloLatinoProvider.kt`)**:
+- `hookJs` ahora envuelve tambien `XMLHttpRequest` (`open`/`send` + `load`) ademas de `fetch`, para capturar `j.url` de `/api/player-url`/`/api/player-embed` en `window.__slCapture` sea cual sea el transporte.
+- Nuevo `SlBridge.onDiag`: log `[WV] diag: off=<tipo:valor> hashFn=<tipo>` (sin tokens ni cookies).
+- `kickJs` sigue: `__slCapture` -> `onUrls`; si no, clic en `[data-server-btn]`/`button.server-btn`; fallback POST propio.
+- Versiones 47 -> **48** (`build.gradle.kts` + `plugins.json`, 85 entradas). El desbalance de llaves del checker es preexistente (HEAD falla igual; ahora la llave paso de 1487 a 1515 por las lineas nuevas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q`.
+**Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar. Esperado: `[WV] diag: off=... hashFn=...` y `kick(fase 1) -> captured` / `servidores resueltos: N`. Si `off` es un numero distinto de 0, se podra calcular el render directamente en Kotlin en una version posterior (hash pendiente de identificar).

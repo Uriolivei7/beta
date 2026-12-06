@@ -1032,22 +1032,47 @@ private suspend fun resolvePlayerUrlsViaWebView(
           if (window.__slFetchHooked) return;
           window.__slFetchHooked = true;
           window.__slCapture = window.__slCapture || [];
+          function isApi(u){ u = String(u || ''); return u.indexOf('/api/player-url') >= 0 || u.indexOf('/api/player-embed') >= 0; }
+          function grab(txt){
+            try { var j = JSON.parse(txt); if (j && j.url) window.__slCapture.push(j.url); } catch(e) {}
+          }
+          // 1) fetch del sitio (el que calcula X-SL-Render)
           var orig = window.fetch;
           window.fetch = function(){
             var args = arguments;
             var u = String((args[0] && args[0].url) || args[0] || '');
             var p = orig.apply(this, args);
             try {
-              if (u.indexOf('/api/player-url') >= 0 || u.indexOf('/api/player-embed') >= 0) {
-                p.then(function(r){
-                  try { r.clone().text().then(function(t){
-                    try { var j = JSON.parse(t); if (j && j.url) window.__slCapture.push(j.url); } catch(e) {}
-                  }).catch(function(){}); } catch(e) {}
-                }).catch(function(){});
-              }
+              if (isApi(u)) p.then(function(r){
+                try { r.clone().text().then(grab).catch(function(){}); } catch(e) {}
+              }).catch(function(){});
             } catch(e) {}
             return p;
           };
+          // 2) XMLHttpRequest, por si el player usa XHR en vez de fetch
+          try {
+            var OX = window.XMLHttpRequest;
+            function WrappedXHR(){
+              var x = new OX();
+              var url = '';
+              var oldOpen = x.open;
+              x.open = function(){ url = String(arguments[1] || ''); return oldOpen.apply(this, arguments); };
+              var oldSend = x.send;
+              x.send = function(){
+                var self = this;
+                try { if (isApi(url)) self.addEventListener('load', function(){ try { grab(self.responseText); } catch(e) {} }); } catch(e) {}
+                return oldSend.apply(this, arguments);
+              };
+              return x;
+            }
+            WrappedXHR.prototype = OX.prototype;
+            window.XMLHttpRequest = WrappedXHR;
+          } catch(e) {}
+          // 3) diagnostico del escudo (sin tokens ni cookies)
+          try {
+            if (typeof SlBridge !== 'undefined' && SlBridge.onDiag)
+              SlBridge.onDiag('off=' + typeof window._slOff + ':' + window._slOff + ' hashFn=' + typeof window._slH);
+          } catch(e) {}
         })()
     """.trimIndent()
 
@@ -1181,6 +1206,11 @@ private suspend fun resolvePlayerUrlsViaWebView(
                             Log.e("SoloLatino", "[WV] 0 URLs tras las 2 variantes (último error: ${lastErr.take(200)})")
                             deferred.complete(emptyList())
                         }
+                    }
+
+                    @JavascriptInterface
+                    fun onDiag(msg: String) {
+                        Log.d("SoloLatino", "[WV] diag: ${msg.take(300)}")
                     }
 
                     @JavascriptInterface
