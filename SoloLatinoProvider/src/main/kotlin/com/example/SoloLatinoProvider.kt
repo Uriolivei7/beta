@@ -40,6 +40,16 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+// X-SL-Render del sitio: SHA-256(token + ":" + minuto + ":sololatino_render_shield_2026")[:16]
+// minuto = (now + _slOff)/60000, donde _slOff = Date del servidor - reloj local (_slSD).
+private fun slRender(token: String, offsetMs: Long): String {
+    val minute = (System.currentTimeMillis() + offsetMs) / 60000L
+    val input = "$token:$minute:sololatino_render_shield_2026".toByteArray(Charsets.UTF_8)
+    val hex = java.security.MessageDigest.getInstance("SHA-256").digest(input)
+        .joinToString("") { "%02x".format(it) }
+    return hex.take(16)
+}
+
 class SoloLatinoProvider : MainAPI() {
     companion object {
         var pluginContext: Context? = null
@@ -375,6 +385,17 @@ class SoloLatinoProvider : MainAPI() {
         val xsrfToken = java.net.URLDecoder.decode(
             sessionCookies["XSRF-TOKEN"] ?: "", "UTF-8"
         )
+        // _slOff del sitio = Date del servidor - reloj del dispositivo.
+        val slOffset = try {
+            val d = pageResp.headers["Date"]
+            if (d != null) {
+                val fmt = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US)
+                fmt.timeZone = java.util.TimeZone.getTimeZone("GMT")
+                (fmt.parse(d)?.time ?: 0L) - System.currentTimeMillis()
+            } else 0L
+        } catch (_: Exception) { 0L }
+        Log.d("SoloLatino", "loadLinks - _slOff=$slOffset ms")
+
         val apiHeaders = mapOf(
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
             "Accept" to "application/json",
@@ -412,14 +433,15 @@ class SoloLatinoProvider : MainAPI() {
             Log.d("SoloLatino", "loadLinks - ${tokens.size} tokens encontrados")
             tokens.toList().amap { token ->
                 try {
+                    val render = slRender(token, slOffset)
                     val apiResp = app.post(
                         "$mainUrl/api/player-url",
                         json = mapOf("t" to token),
-                        headers = apiHeaders,
+                        headers = apiHeaders + ("X-SL-Render" to render),
                         cookies = sessionCookies,
                         timeout = 15L
                     )
-                    Log.d("SoloLatino", "loadLinks - POST /api/player-url HTTP ${apiResp.code}, body=${apiResp.text.take(200)}")
+                    Log.d("SoloLatino", "loadLinks - POST /api/player-url render=$render HTTP ${apiResp.code}, body=${apiResp.text.take(200)}")
                     val playerData = tryParseJson<PlayerUrlResponse>(apiResp.text)
                     if (playerData == null) {
                         Log.e("SoloLatino", "loadLinks - No se pudo parsear respuesta JSON")
@@ -438,10 +460,11 @@ class SoloLatinoProvider : MainAPI() {
             doc.selectFirst("#player-frame[data-lazy-embed]")?.attr("data-lazy-embed")?.ifBlank { null }?.let { tk ->
                 lazyToken = tk
                 try {
+                    val render = slRender(tk, slOffset)
                     val apiResp = app.post(
                         "$mainUrl/api/player-embed",
                         json = mapOf("t" to tk),
-                        headers = apiHeaders,
+                        headers = apiHeaders + ("X-SL-Render" to render),
                         cookies = sessionCookies,
                         timeout = 15L
                     )
@@ -1033,6 +1056,7 @@ private suspend fun resolvePlayerUrlsViaWebView(
           window.__slFetchHooked = true;
           window.__slCapture = window.__slCapture || [];
           function isApi(u){ u = String(u || ''); return u.indexOf('/api/player-url') >= 0 || u.indexOf('/api/player-embed') >= 0; }
+          function diag(msg){ try { if (typeof SlBridge !== 'undefined' && SlBridge.onDiag) SlBridge.onDiag(msg); } catch(e) {} }
           function grab(txt){
             try { var j = JSON.parse(txt); if (j && j.url) window.__slCapture.push(j.url); } catch(e) {}
           }
@@ -1043,9 +1067,12 @@ private suspend fun resolvePlayerUrlsViaWebView(
             var u = String((args[0] && args[0].url) || args[0] || '');
             var p = orig.apply(this, args);
             try {
-              if (isApi(u)) p.then(function(r){
-                try { r.clone().text().then(grab).catch(function(){}); } catch(e) {}
-              }).catch(function(){});
+              if (isApi(u)) {
+                diag('fetch api=' + u.split('?')[0]);
+                p.then(function(r){
+                  try { r.clone().text().then(grab).catch(function(){}); } catch(e) {}
+                }).catch(function(){});
+              }
             } catch(e) {}
             return p;
           };
@@ -1060,7 +1087,7 @@ private suspend fun resolvePlayerUrlsViaWebView(
               var oldSend = x.send;
               x.send = function(){
                 var self = this;
-                try { if (isApi(url)) self.addEventListener('load', function(){ try { grab(self.responseText); } catch(e) {} }); } catch(e) {}
+                try { if (isApi(url)) { diag('xhr api=' + url.split('?')[0]); self.addEventListener('load', function(){ try { grab(self.responseText); } catch(e) {} }); } } catch(e) {}
                 return oldSend.apply(this, arguments);
               };
               return x;
@@ -1095,6 +1122,10 @@ private suspend fun resolvePlayerUrlsViaWebView(
                       document.querySelector('button[data-server-btn]') ||
                       document.querySelector('button.server-btn') ||
                       document.querySelector('button[submit]');
+            try { if (typeof SlBridge !== 'undefined' && SlBridge.onDiag)
+              SlBridge.onDiag('btns=' + document.querySelectorAll('button').length +
+                ' server=' + document.querySelectorAll('[data-server-btn],button.server-btn,button[submit]').length +
+                ' frame=' + !!document.getElementById('player-frame')); } catch(e) {}
             if (btn) { try { btn.click(); } catch(e) {} }
             var toks = [$tokensJs];
             var lazy = '$lazyJs';

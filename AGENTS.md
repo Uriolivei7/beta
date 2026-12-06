@@ -5063,3 +5063,23 @@ Probado con Node: SHA-256/SHA-1/MD5/SHA-512 del string con los minutos de los cu
 - `kickJs` sigue: `__slCapture` -> `onUrls`; si no, clic en `[data-server-btn]`/`button.server-btn`; fallback POST propio.
 - Versiones 47 -> **48** (`build.gradle.kts` + `plugins.json`, 85 entradas). El desbalance de llaves del checker es preexistente (HEAD falla igual; ahora la llave paso de 1487 a 1515 por las lineas nuevas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q`.
 **Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar. Esperado: `[WV] diag: off=... hashFn=...` y `kick(fase 1) -> captured` / `servidores resueltos: N`. Si `off` es un numero distinto de 0, se podra calcular el render directamente en Kotlin en una version posterior (hash pendiente de identificar).
+
+### SoloLatinoProvider v49 — ultimo diagnostico (05 Dic 2026)
+El log de v48 confirmo que la captura no funciono: `kick(fase 1) -> started` (no `captured`) y `diag: off=undefined:undefined hashFn=undefined`. `_slOff` y `_slH` NO son globales (viven en un closure del bundle) -> descartado calcular el render en Kotlin.
+Anadido logging final (no destructivo):
+- `hookJs` loguea `fetch api=<path>` / `xhr api=<path>` para cada peticion a `/api/player-url` o `/api/player-embed` del sitio.
+- `kickJs` loguea `btns=<n> server=<n> frame=<bool>` con los botones encontrados.
+Versiones 48 -> **49** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q`.
+**Veredicto esperado**: si aparece `fetch api=/api/player-url` pero no `captured`, el wrapper no lee la respuesta y se ajusta; si NO aparece ninguna linea `api=`, el WebView no ejecuta el flujo del sitio (el sitio lo bloquea con "Abre SoloLatino en tu navegador") y NO HAY FIX desde el plugin: se documenta y se deja el provider como esta. No se haran mas cambios a ciegas.
+
+### SoloLatinoProvider v50 — X-SL-Render calculado en Kotlin (05 Dic 2026) SOLUCION DEFINITIVA
+El usuario pego la definicion completa del bundle: `_slH` es **SHA-256 puro** (implementacion JS estandar) y `_slOff = Date.parse(response.headers.Date) - Date.now()` (`_slSD`). Formula: `X-SL-Render = _slH(token+':'+Math.floor((Date.now()+_slOff)/60000)+':sololatino_render_shield_2026').substring(0,16)`.
+**Verificado con Node** (`sl_render_brute2.js`): SHA-256 del token del curl + `s=29941917` + salt da exactamente `8a24f25169706884bc72...` = primer 16 = `8a24f25169706884`. Coincidencia exacta. El `s` estaba 82 min despues del timestamp de Cloudflare porque el POST real fue mas tarde.
+Nota: `_slP` tiene anti-tamper (detecta WebView bridges y header oculto) y devuelve `tampered_bridge`/`tampered_brand` — por eso el WebView nunca pudo generar el header. Al calcularlo en Kotlin, esas comprobaciones no aplican.
+**Fix v50**:
+- Top-level `slRender(token, offsetMs)` = SHA-256(`token:minuto:sololatino_render_shield_2026`).hex.take(16).
+- En `loadLinks`, `_slOff` se calcula del header `Date` de `pageResp` (parse `EEE, dd MMM yyyy HH:mm:ss 'GMT'`, GMT) menos `System.currentTimeMillis()`; log `_slOff=... ms`.
+- Ambos POST (`/api/player-url` y `/api/player-embed`) llevan `headers = apiHeaders + ("X-SL-Render" to render)`; log `POST ... render=<16hex>`.
+- Ya NO hace falta el WebView: el POST nativo debe devolver 200 con la URL del embed.
+- Versiones 49 -> **50** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q`.
+**Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar. Esperado: `loadLinks - _slOff=<ms>`, `POST /api/player-url render=<16hex> HTTP 200`, `Respuesta parseada: url=...`. Si da 403, revisar el `_slOff` del log (puede venir en distinto formato o el reloj del dispositivo estar muy desfasado) y ajustar.

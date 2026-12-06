@@ -1,5 +1,5 @@
 ﻿// use an integer for version numbers
-version = 48
+version = 50
 
 cloudstream {
     language = "es"
