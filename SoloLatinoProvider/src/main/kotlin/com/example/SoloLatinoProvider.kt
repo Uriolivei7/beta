@@ -1026,6 +1026,31 @@ private suspend fun resolvePlayerUrlsViaWebView(
         "'" + t.replace("\\", "\\\\").replace("'", "\\'") + "'"
     }
     val lazyJs = (lazyToken ?: "").replace("\\", "\\\\").replace("'", "\\'")
+
+    val hookJs = """
+        (function(){
+          if (window.__slFetchHooked) return;
+          window.__slFetchHooked = true;
+          window.__slCapture = window.__slCapture || [];
+          var orig = window.fetch;
+          window.fetch = function(){
+            var args = arguments;
+            var u = String((args[0] && args[0].url) || args[0] || '');
+            var p = orig.apply(this, args);
+            try {
+              if (u.indexOf('/api/player-url') >= 0 || u.indexOf('/api/player-embed') >= 0) {
+                p.then(function(r){
+                  try { r.clone().text().then(function(t){
+                    try { var j = JSON.parse(t); if (j && j.url) window.__slCapture.push(j.url); } catch(e) {}
+                  }).catch(function(){}); } catch(e) {}
+                }).catch(function(){});
+              }
+            } catch(e) {}
+            return p;
+          };
+        })()
+    """.trimIndent()
+
     val kickJs = """
         (function(){
           try{
@@ -1034,6 +1059,18 @@ private suspend fun resolvePlayerUrlsViaWebView(
             if (!ready) return 'wait';
             window.__slRun = true;
             window.__slTries = (window.__slTries || 0) + 1;
+            // Primero: respuestas reales ya capturadas del fetch del propio sitio.
+            var captured = window.__slCapture || [];
+            if (captured.length) {
+              try { SlBridge.onUrls(JSON.stringify(captured)); } catch(e) {}
+              return 'captured';
+            }
+            // Disparar el boton real del sitio: su JS calcula x-sl-render y hace el POST.
+            var btn = document.querySelector('[data-server-btn]') ||
+                      document.querySelector('button[data-server-btn]') ||
+                      document.querySelector('button.server-btn') ||
+                      document.querySelector('button[submit]');
+            if (btn) { try { btn.click(); } catch(e) {} }
             var toks = [$tokensJs];
             var lazy = '$lazyJs';
             (async function(){
@@ -1190,7 +1227,13 @@ private suspend fun resolvePlayerUrlsViaWebView(
                 }
 
                 webView.webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                        super.onPageStarted(view, url, favicon)
+                        try { view?.evaluateJavascript(hookJs, null) } catch (_: Throwable) {}
+                    }
+
                     override fun onPageFinished(view: WebView?, url: String?) {
+                        try { view?.evaluateJavascript(hookJs, null) } catch (_: Throwable) {}
                         Log.d("SoloLatino", "[WV] página cargada (fase $phase): $url")
                         if (phase == 0) {
 
