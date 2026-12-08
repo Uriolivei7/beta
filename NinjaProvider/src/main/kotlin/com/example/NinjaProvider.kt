@@ -45,7 +45,7 @@ class NinjaProvider : MainAPI() {
 
     override var mainUrl = "https://veranime.ninja"
     override var name = "AnimeNINJA"
-    override var lang = "es"
+    override var lang = "mx"
     override val hasMainPage = true
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Anime)

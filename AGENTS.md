@@ -1,4 +1,4 @@
-﻿# AGENTS.md - Netmirror Plugin Development
+# AGENTS.md - Netmirror Plugin Development
 
 ## LacartoonsProvider â€” sincronizar versiÃ³n del catÃ¡logo (5 Nov 2026 v21)
 - La web pÃºblica muestra la ficha de El Chavo del 8 y sus episodios (incluido el capÃ­tulo 1 de temporada 1); el catÃ¡logo del repo estaba desincronizado: `LacartoonsProvider/build.gradle.kts` declaraba versiÃ³n 21, mientras `plugins.json` ofrecÃ­a versiÃ³n 1. El usuario podÃ­a seguir recibiendo el plugin viejo y ver â€œenlaces no encontradosâ€ aunque el cÃ³digo reciente estuviera en el repo.
@@ -5083,3 +5083,54 @@ Nota: `_slP` tiene anti-tamper (detecta WebView bridges y header oculto) y devue
 - Ya NO hace falta el WebView: el POST nativo debe devolver 200 con la URL del embed.
 - Versiones 49 -> **50** (`build.gradle.kts` + `plugins.json`, 85 entradas). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q`.
 **Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar. Esperado: `loadLinks - _slOff=<ms>`, `POST /api/player-url render=<16hex> HTTP 200`, `Respuesta parseada: url=...`. Si da 403, revisar el `_slOff` del log (puede venir en distinto formato o el reloj del dispositivo estar muy desfasado) y ajustar.
+
+### NetflixmirrorProvider v44 — dominio actual net11.cc + fallback WebView (07 Dic 2026)
+El usuario reporto `getMainPage: bypass failed` en Netflix y PrimeVideo. Diagnostico en vivo:
+- `net52.cc` (el que usaba el provider) ahora es una **pagina de parking de Namecheap**: `http://net52.cc/` 200 pero con "parked domain"; `verify.php` -> 404; HTTPS falla el handshake. `net22.cc` ya no resuelve (DNS).
+- Dominio actual verificado con netmirrorpc.com: **net11.cc** (Server 1) y **net27.cc** (Server 2). `https://net11.cc/` -> 301 `/verify2` -> 403 "Just a moment..." (Cloudflare challenge). `net27.cc` -> 520 (origen caido). Rutas `/newtv/*` en net11 dan 404 sin pasar el challenge.
+- `webViewBypass(mainUrl)` ya existia en Utils.kt pero **nadie la llamaba**, y tenia timeout de solo 5 s.
+**Fix v44**:
+- Reemplazados todos los `net52.cc`/`net22.cc` por `net11.cc` en Utils.kt, NetflixProvider.kt, PrimevideoProvider.kt y JioHotstarProvider.kt (mainUrl, Origin/Referer, verify.php, verify2, resolveApiUrl, playPhpDomains, hlsDomains y las listas de dominio). Las listas quedan `listOf("https://net11.cc", "https://net27.cc")` (net11 primero).
+- `bypass()`: si el POST nativo no da `t_hash_t` (Cloudflare), llama a `webViewBypass("https://net11.cc")` como fallback.
+- `webViewBypass`: timeout 5 s -> **45 s**, carga `/verify2`, sondeo de cookies cada 2 s (`t_hash_t`) ademas de `onPageFinished`, y UA de escritorio Chrome/147. Logs `BYPASS: POST fallo, probando WebView verify2...`, `WebView onPageFinished`, `WebView title=`, `WebView got t_hash_t`.
+- **Desync corregido**: `build.gradle.kts` iba en 43 y `plugins.json` en 7; ambos a **44** (85 entradas).
+**Compilacion**: pendiente por el usuario (`.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`); no ejecutada por regla del repo. El checker de llaves da falso MISMATCH por el raw string `""""` de `data-addhash` (preexistente); la funcion nueva se reviso a mano y esta balanceada.
+**Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar. Esperado: bypass por WebView hasta obtener `t_hash_t` y luego `getMainPage` con contenido. Si el challenge nunca se resuelve (WebView detectado o requiere clic), el site es inaccesible desde la app; en ese caso probar Server 2 (net27.cc) cuando vuelva.
+
+### NetMirror APK v2.0.8 — analisis de la API movil (07 Dic 2026)
+El usuario dijo que el sitio "esta basado en la api de una aplicacion movil" y aporto `NetMirror.apk` (51.497.296 B) en la raiz del repo.
+- Es una app **React Native**: `libhermes.so` + `assets/index.android.bundle` (1.215.172 B, Hermes bytecode), package `app.netmirror.nmv2`.
+- Escaneo del bundle (latin1/utf16le) y del `classes.dex` (3.5 MB): **no hay ninguna URL de API en claro** (`net27`, `net11`, `newtv`, `main.php`, `verify.php` no aparecen). Solo strings de React Native y `https://netmirror.app-settings` (deep link).
+- `resources.arsc`: solo el package `app.netmirror.nmv2`.
+- `https://app.net27.cc/NetMirror-v2.0.8-universal.apk` -> **451 / error code 1026** (Cloudflare banea la descarga); `app.net27.cc/` -> 404 Cloudflare Pages.
+- `https://net11.cc/newtv/*`, `/api/*`, `/main.php` -> **404 nginx** (las rutas no existen en el edge); la raiz sigue con challenge CF.
+**Conclusion**: la API movil se obtiene de forma remota/dinamica (config) o esta ofuscada; no se puede extraer estaticamente del APK. Para descubrirla haria falta **capturar el trafico de la app en ejecucion** (mitmproxy/HTTP Toolkit + CA en el dispositivo), con riesgo de certificate pinning. No se hizo mas cambios de codigo: queda v44 (net11.cc + fallback WebView) como via web.
+
+### NetflixmirrorProvider v45 — hibrido con la API de la app (08 Dic 2026)
+El usuario aporto `CNC Verse.cs3` (95.033 B) que SÍ funciona y reproduce bien. Descompilado con jadx: es la misma familia (`com.horis.cncverse`) pero usa la **API JSON de la app** en vez de scraping web.
+**API descubierta y verificada en vivo**:
+- `UtilsKt` trae 24 dominios base64 `mobidetect.*` (mobiledetects.com, mobiledetect.app, mobidetect.art/cc/...). `GET {dominio}/checknewtv.php` con headers de app (`X-Requested-With: NetmirrorNewTV v1.0`, UA Firefox + `/OS.GatuNewTV v1.0`) devuelve 200 con `token_hash` base64 = **`https://tv.imgcdn.kim`** (apiBase). `check.php` da `https://net89.cc/mobile/home?app=1`.
+- OTP: `GET {apiBase}/newtv/otp.php` con **header `otp: 111111`** (NO query) -> 200 `{"otp":"111111","status":"ok","usertoken":"...::...::ep"}`. Con query param daba un gate; con header funciona.
+- Reproduccion: `GET {apiBase}/newtv/player.php?id=<TMDB id>` con headers `Ott: nf` + `Usertoken` -> 200 `{"status":"ok","video_link":"https://tv.imgcdn.kim/newtv/hls/nf/<id>.m3u8?in=...","referer":"https://net89.cc"}`.
+- `search.php?q=netflix` -> 200 `status:y` con 20 ids reales SIN token.
+- Nuestro provider hacia scraping HTML (`/mobile/home?app=1`), tras Cloudflare -> `bypass failed`.
+**Fix v45**:
+- `resolveApiUrl()` reescrita: dominios base64 + `/checknewtv.php` -> token_hash decodificado -> apiBase, cache 24h en `NetflixMirrorStorage.saveApiBase`, fallback `https://tv.imgcdn.kim`. Los 24 base64 fueron validados con Node (todos decodifican a `https://mob...`).
+- `getNewTvUserToken()` corregida: OTP como HEADER, sin `bypass("")` previo, cache 15h.
+- `loadLinks()` de NetflixProvider y PrimevideoProvider: intentan primero la API (`resolveApiUrl` + `getNewTvUserToken` + `player.php?id=`), emiten M3U8 con `referer` del player y `source=name`; **si falla, caen al scraping web anterior** (hibrido). Logs `loadLinks API apiBase=... token=...`, `API player OK -> ...`.
+- Versiones 44 -> **45** (`build.gradle.kts` + `plugins.json`, 85 entradas). Balance: NetflixProvider 98/98, PrimevideoProvider 98/98; Utils.kt 187/186 (falso positivo preexistente por raw strings `""""`). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
+**Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar. Esperado: `loadLinks API apiBase=https://tv.imgcdn.kim token=...`, `API player OK -> https://...m3u8` y reproduccion; si el OTP cambia en dispositivo, el log `otp header -> status=... len=...` dira si dio token.
+
+
+### NetflixmirrorProvider v45 - correccion de compilacion (08 Dic 2026)
+El usuario reporto errores de compilacion: `newTvDomains` duplicado y `getApiBase`/`saveApiBase` inexistentes en nuestro NetflixMirrorStorage (eran del cs3 CNC Verse). Corregido: se elimino la lista duplicada (se usa la `val newTvDomains` original de Utils.kt) y `resolveApiUrl()` usa las variables de cache ya existentes `resolvedApiUrl`/`cachedRawTokenHash` mas `decodeBase64()` en vez de NetflixMirrorStorage. Ya no quedan referencias a getApiBase/saveApiBase. Sin Gradle ejecutado por regla del repo; el usuario debe recompilar con el mismo comando.
+
+### NetflixmirrorProvider v46 — logs relevantes (08 Dic 2026)
+El usuario pidio logs para load/getMainPage/search y sobre todo loadLinks, pocos pero relevantes. Recortados los ruidosos (`search raw response`, `RAW mobile post response`, `RAW episodes page`, `playlist raw`, URL M3U8 completa con token). Logs finales por provider (TAG `Netmirror` en Netflix, `PrimeVideo` en Prime):
+- `getMainPage called page=N` / `getMainPage: N categories` / `getMainPage failed:` (ya existian).
+- `load id=<id> titulo=<titulo>` / `load: bypass failed`.
+- `search '<q>' -> N` / `search: bypass failed` / `search failed:`.
+- `loadLinks API apiBase=... token=<12 chars>` / `API player OK host=<host>` / `API player sin video_link: <160 chars>` / `API player fallo: <clase>: <msg>`.
+- `loadLinks WEB id=<id>` / `M3U8 WEB host=<host>` / `<dominio> fallo: <clase>: <msg>`.
+- **NUEVO cierre**: `loadLinks FIN id=<id> emitidos=<N> fuente=API|WEB|NINGUNO` — cuenta real de linkerings entregados al callback de CloudStream (`emitted++` en cada rama).
+Versiones 45 -> **46** (`build.gradle.kts` + `plugins.json`, 85 entradas). Balance 106/106 en ambos providers. Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
