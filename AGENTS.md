@@ -5134,3 +5134,13 @@ El usuario pidio logs para load/getMainPage/search y sobre todo loadLinks, pocos
 - `loadLinks WEB id=<id>` / `M3U8 WEB host=<host>` / `<dominio> fallo: <clase>: <msg>`.
 - **NUEVO cierre**: `loadLinks FIN id=<id> emitidos=<N> fuente=API|WEB|NINGUNO` — cuenta real de linkerings entregados al callback de CloudStream (`emitted++` en cada rama).
 Versiones 45 -> **46** (`build.gradle.kts` + `plugins.json`, 85 entradas). Balance 106/106 en ambos providers. Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
+
+### NetflixmirrorProvider v47 — dominio correcto net89.cc (08 Dic 2026)
+El log del usuario con v46 mostraba `getMainPage: 0 categories` y `search failed: 404 Not Found ... Apache Server at net11.cc Port 443`: el bypass ya daba cookie, pero las rutas `/mobile/*` NO existen en net11.cc. Verificado en vivo:
+- `https://net11.cc/mobile/home?app=1` -> 404; `/mobile/search.php` -> 404 Apache.
+- `https://net89.cc/mobile/home?app=1` -> **200 HTML 18187 B**; `https://net89.cc/mobile/search.php?s=chosen` -> **200 JSON con resultados reales**; `https://net89.cc/mobile/post.php?id=...` -> `{"status":"n","error":"Invalid User"}` (necesita cookie, esperado).
+- `POST https://net89.cc/verify.php` con `g-recaptcha-response=<uuid>` -> **301 con `Set-Cookie: t_hash_t=...`** (el bypass lo lee con followRedirects(false)). El cs3 CNC Verse usa `mainUrl = "https://net89.cc"`: por eso funciona.
+**Causa raiz**: en v44 cambie el dominio a `net11.cc` (portal con Cloudflare, sin rutas /mobile/*). El dominio real del sitio es **net89.cc**.
+**Fix v47**: `mainUrl` de Netflix/Prime/JioHotstar -> `https://net89.cc`; `bypass()` Origin/Referer/verify.php/verify2 y `webViewBypass` -> net89.cc; listas de dominios en `loadLinks`/`playPhpDomains`/`hlsDomains` -> `listOf("https://net89.cc", "https://net11.cc", "https://net27.cc")` (net89 primero, otros como fallback); fix CDN `/hls/` -> net89.cc. Se mantiene el hibrido API (v45) y los logs (v46).
+Versiones 46 -> **47** (`build.gradle.kts` + `plugins.json`, 85 entradas). Balance 106/106, 106/106, 90/90. Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
+**Pendiente**: compilar, subir cs3, instalar y probar. Esperado: `getMainPage: N categories` (N>0), `search 'chosen' -> N` (N>0) y `loadLinks FIN emitidos=1 fuente=API|WEB`.

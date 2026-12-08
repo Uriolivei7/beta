@@ -13,7 +13,7 @@ import org.jsoup.Jsoup
 class PrimevideoProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
     override var lang = "en"
-    override var mainUrl = "https://net11.cc"
+    override var mainUrl = "https://net89.cc"
     override var name = "PrimeVideo"
     override val hasMainPage = true
     private val ott = "pv"
@@ -301,7 +301,7 @@ class PrimevideoProvider : MainAPI() {
         lastBypassCookie = cookie
         Log.d("PrimeVideo", "loadLinks WEB id=$id")
 
-        for (domain in listOf("https://net11.cc", "https://net27.cc")) {
+        for (domain in listOf("https://net89.cc", "https://net11.cc", "https://net27.cc")) {
             try {
                 val resp = app.get("$domain/mobile/pv/playlist.php?id=$id", headers = mobileHeaders(ott, cookie))
                 val items = tryParseJsonList<PlaylistItem>(resp.text)

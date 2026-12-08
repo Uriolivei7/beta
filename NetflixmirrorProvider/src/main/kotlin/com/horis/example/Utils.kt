@@ -198,8 +198,8 @@ suspend fun bypass(mainUrl: String): String {
         "Cache-Control" to "max-age=0",
         "Connection" to "keep-alive",
         "Content-Type" to "application/x-www-form-urlencoded",
-        "Origin" to "https://net11.cc",
-        "Referer" to "https://net11.cc/verify2",
+        "Origin" to "https://net89.cc",
+        "Referer" to "https://net89.cc/verify2",
         "sec-ch-ua" to "\"Google Chrome\";v=\"147\", \"Not.A/Brand\";v=\"8\", \"Chromium\";v=\"147\"",
         "sec-ch-ua-mobile" to "?0",
         "sec-ch-ua-platform" to "\"Windows\"",
@@ -218,7 +218,7 @@ suspend fun bypass(mainUrl: String): String {
         .followSslRedirects(false)
         .build()
     val request = okhttp3.Request.Builder()
-        .url("https://net11.cc/verify.php")
+        .url("https://net89.cc/verify.php")
         .post(formBody)
         .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
         .build()
@@ -247,7 +247,7 @@ suspend fun bypass(mainUrl: String): String {
                 try {
                     val tHashCookie = "t_hash_t=$newCookie"
                     val verify2Resp = client.newCall(okhttp3.Request.Builder()
-                        .url("https://net11.cc/verify2")
+                        .url("https://net89.cc/verify2")
                         .header("Cookie", tHashCookie)
                         .apply { headers.forEach { (k, v) -> if (k != "Content-Type") addHeader(k, v) } }
                         .build()
@@ -273,7 +273,7 @@ suspend fun bypass(mainUrl: String): String {
 
     try {
         Log.d("BYPASS", "POST fallo, probando WebView verify2...")
-        val wvCookie = webViewBypass("https://net11.cc")
+        val wvCookie = webViewBypass("https://net89.cc")
         if (!wvCookie.isNullOrBlank()) {
             NetflixMirrorStorage.saveCookie(wvCookie)
             Log.d("BYPASS", "Got token via WebView")
@@ -728,7 +728,7 @@ data class PlaylistItem(
     val tracks: List<PlaylistTrack>? = null
 )
 
-val playPhpDomains = listOf("https://net11.cc", "https://net27.cc")
+val playPhpDomains = listOf("https://net89.cc", "https://net11.cc", "https://net27.cc")
 
 val customMasters = java.util.concurrent.ConcurrentHashMap<String, String>()
 private val customMastersLogged = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -858,8 +858,8 @@ fun m3u8CdnFixInterceptor(): Interceptor {
             Log.d("Netmirror", "M3U8 OK: $url len=${body.length} hasBrokenCdn=${body.contains("https:///files/")} in=${inParam?.take(50)}")
             var fixed = body
             if (fixed.contains("https:///files/")) {
-                fixed = fixed.replace("https:///files/", "https://net11.cc/hls/")
-                Log.d("Netmirror", "CDN fix broken →net11.cc/hls/: $url")
+                fixed = fixed.replace("https:///files/", "https://net89.cc/hls/")
+                Log.d("Netmirror", "CDN fix broken →net89.cc/hls/: $url")
                 Log.d("Netmirror", "Fixed broken CDN URLs (→net11.cc/hls/): $url")
             }
             val relSegmentRegex = Regex("^(?!#)([^\n\r]+)$", RegexOption.MULTILINE)
@@ -932,7 +932,7 @@ suspend fun getPlaylistUrl(
         return null
     }
     val cleanHash = playHash.split("::").take(3).joinToString("::")
-    val hlsDomains = listOf("https://net11.cc", "https://net27.cc").distinct()
+    val hlsDomains = listOf("https://net89.cc", "https://net11.cc", "https://net27.cc").distinct()
     var tracks: List<PlaylistTrack> = emptyList()
     var sourceUrl: String? = null
     val plCookie = cookie

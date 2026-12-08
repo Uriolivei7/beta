@@ -12,7 +12,7 @@ import okhttp3.Response
 class  NetflixProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
     override var lang = "en"
-    override var mainUrl = "https://net11.cc"
+    override var mainUrl = "https://net89.cc"
     override var name = "Netflix"
     override val hasMainPage = true
 
@@ -302,7 +302,7 @@ class  NetflixProvider : MainAPI() {
         lastBypassCookie = cookie
         Log.d("Netmirror", "loadLinks WEB id=$id")
 
-        for (domain in listOf("https://net11.cc", "https://net27.cc")) {
+        for (domain in listOf("https://net89.cc", "https://net11.cc", "https://net27.cc")) {
             try {
                 val resp = app.get("$domain/mobile/playlist.php?id=$id", headers = mobileHeaders(ott, cookie))
                 val items = tryParseJsonList<PlaylistItem>(resp.text)
