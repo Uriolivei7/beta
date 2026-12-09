@@ -462,6 +462,7 @@ query MovieLinks(${'$'}movie_id: ID!) {
                     DoramasiaVidHide().getUrl(fixed, "$mainUrl/", subtitleCallback) { link ->
                         if (link.url.isNotBlank()) collected.add(link)
                     }
+                    Log.d(TAG, "loadLinks VidHide -> ${collected.size} enlaces (variantes probadas)")
                 }
                 else -> {
                     loadExtractor(fixed, "$mainUrl/", subtitleCallback) { link ->
