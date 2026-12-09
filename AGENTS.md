@@ -5157,3 +5157,24 @@ El usuario reporto que Doramasflix sale vacio en el plugin aunque la web abre co
 **Fix v8**: se copiaron `DoramasiaProvider.kt`, `DoramasiaExtractors.kt` y `ByseExtractor.kt` (provider funcionante + extractores VidHide/Uqload/Byse) al modulo DoramasflixProvider, y se ajusto `class DoramasflixProvider`, `TAG = "DoramasFlix"`, `mainUrl = https://doramasflix.co`, `name = DoramasFlix`. El plugin registra `DoramasflixProvider()` + `DoramasiaVidHide()` con log `BUILD v8 cargado`. `build.gradle.kts`: version 7 -> 8 y `tvTypes` += `Movie`; `plugins.json` DoramasFlix 7 -> 8 (85 entradas).
 Los archivos copiados son byte-identicos a los originales salvo los 4 strings cambiados; el conteo simple de llaves (201/200 y 37/38) es el mismo del original que compila (falsos positivos de raw strings). Sin Gradle ejecutado por regla del repo. Comando: `.\gradlew.bat :DoramasflixProvider:make --console=plain -q`.
 **Pendiente**: compilar, subir cs3, actualizar `fileSize`, instalar y probar home/search/detalle/links. Esperado: categorias, resultados de busqueda y servidores (Byse/VidHide/Uqload) con la API `user-api.seriesapi.co/graphql`.
+
+### DoramasflixProvider v9 — VidHide colgado: emitir solo variantes reproducibles (08 Dic 2026)
+**Síntoma (usuario, v8)**: home/search/load y los demás servidores funcionan, pero el enlace VidHide (`ghbrisk.com`) se queda cargando sin iniciar. Log: `decodeEmbed -> host=ghbrisk.com ok=true`, `loadLinks server=38585 host=ghbrisk.com name=Subtitulado VidHide`, `loadLinks servidores=4 found=true`.
+
+**Evidencia verificada en vivo (episodio `64f8175d031c950b36d2a9b5` de Sandía chispeante)**:
+- API `user-api.seriesapi.co/graphql` → link `embedshortener.co/e/<JWT>`; el claim `link` es base64 → `https://ghbrisk.com/e/z5ldoahh3ft4`.
+- El embed tiene un packer Dean Edwards. Al desempaquetar: `var links={"hls3":"https://znOMC6AzQ2DC.financialforecasting.cfd/.../master.txt", "hls4":"/stream/AxKhyVLyyTIGKw9qa0IZUA/.../master.m3u8", "hls2":"https://znOMC6AzQ2DC.premilkyway.com/hls2/.../master.m3u8?t=..."}` y el player usa `links.hls4||links.hls3||links.hls2`.
+- **Causa raíz**: el regex viejo solo aceptaba URLs absolutas `.m3u8`, por eso ignoraba `hls4` (relativo) y emitía `hls2` (`premilkyway.com`). Medido con curl: `hls2` y `hls3` conectan TLS pero **nunca responden** (tarpit, 0 bytes, timeout a 10-12 s con cualquier UA/Referer) → el reproductor se queda en "cargando". `hls4` sí responde 200, pero su playlist de variante trae 394 segmentos `tiktokcdn.com/...image` (PNG reales, verificados) = solo anuncios, tampoco reproducible.
+- Conclusión: no es un fallo de parseo ni de headers; el CDN que elegíamos está inactivo y el que responde sirve solo anuncios por HTTP plano.
+
+**Fix v9 (`DoramasiaExtractors.kt`)**: `DoramasiaVidHide` ya no toma la primera URL absoluta:
+1. Desempaqueta el JS y lee el objeto `links` (hls4/hls3/hls2), resolviendo `//` y rutas relativas contra el origen del embed (`ghbrisk.com`).
+2. Prueba cada variante en orden `hls4, hls3, hls2` con `app.get(timeout=6L)` + `withTimeoutOrNull(9s)`; sigue redirects y usa la URL final.
+3. Si la playlist es master, consulta la primera variante para detectar listas de solo anuncios (`tiktokcdn`/`.image`/`.jpg`/`.png`).
+4. Emite **solo** las variantes que responden 2xx, con cuerpo `#EXTM3U` y segmentos reales; si ninguna sirve, no emite enlace VidHide (los otros 3 servidores del episodio siguen reproduciendo). Etiquetas `VidHide hls4/hls3/hls2`.
+5. Logs nuevos: `probe hlsX -> code=... len=... seg=... adOnly=... ok=...`, `emit hlsX -> ...`, `ninguna variante reproducible`.
+- Se mantiene el fallback regex anterior si el objeto `links` no aparece. `import kotlinx.coroutines.withTimeoutOrNull` añadido.
+- Balance verificado con tokenizer que respeta raw strings/`""""`: 0 errores en los 3 archivos del módulo. Verificación Kotlinc aislada no concluyente por classpath (se revisó el código a mano). **No compilado con Gradle por regla del repo.**
+- Versiones 8 → **9** (`build.gradle.kts` + `plugins.json`, 85 entradas). `fileSize` pendiente. Comando: `.\gradlew.bat :DoramasflixProvider:make --console=plain -q`.
+- **Pendiente en dispositivo**: instalar v9 y reproducir el mismo episodio. Esperado: `probe hls4 -> code=200 ... adOnly=true ok=false` (o `ok=true` si en esa red sirve video real), `probe hls2/hls3 -> fallo/timeout`, y los otros servidores (Uqload/StreamTape/DoodStream) reproducen. Si aparece `ok=true` para alguna variante, confirmar que reproduce. Si ninguna sirve, el enlace VidHide desaparece de la lista — es correcto: la fuente está caída/sirviendo anuncios, no es un bug del plugin.
+- Nota: `DoramasiaProvider` v13 comparte el mismo `DoramasiaExtractors.kt` sin este fix; no se tocó porque el usuario no reportó fallo ahí.
