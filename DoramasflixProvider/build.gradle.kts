@@ -1,5 +1,5 @@
 // use an integer for version numbers
-version = 7
+version = 8
 
 
 cloudstream {
@@ -19,6 +19,7 @@ cloudstream {
     status = 1 // will be 3 if unspecified
     tvTypes = listOf(
         "AsianDrama",
+        "Movie",
     )
 
     iconUrl = "https://www.google.com/s2/favicons?domain=doramasflix.co&sz=%size%"
