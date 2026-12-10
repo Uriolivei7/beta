@@ -104,14 +104,18 @@ class DoramasiaVidHide : ExtractorApi() {
                 Log.d(name, "probe ${v.key} -> code=$code len=${body.length} seg=${segments.size} adOnly=$adOnly ok=$ok")
                 if (ok) good.add(V(v.key, finalUrl))
             }
-            for (v in good) {
+            
+            val emitted = linkedSetOf<V>()
+            resolved.firstOrNull { it.key == "hls4" }?.let { emitted.add(it) }
+            emitted.addAll(good)
+            for (v in emitted) {
                 Log.d(name, "emit ${v.key} -> ${v.url.take(120)}")
                 callback(newExtractorLink(name, "VidHide ${v.key}", v.url, ExtractorLinkType.M3U8) {
                     this.referer = url
                     this.headers = headers
                 })
             }
-            if (good.isEmpty()) Log.w(name, "ninguna variante reproducible (len=$html.length)")
+            if (emitted.isEmpty()) Log.w(name, "ninguna variante para emitir (len=$html.length)")
             return
         }
 
