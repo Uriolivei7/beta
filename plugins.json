@@ -1554,20 +1554,20 @@
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/NinjaProvider.cs3",
   "status": 1,
-  "version": 2,
+  "version": 3,
   "apiVersion": 1,
   "name": "AnimeNINJA",
   "internalName": "NinjaProvider",
   "authors": [
    "Ranita"
   ],
-  "description": "https://veranime.ninja/",
+  "description": "https://www.veranime.ninja/",
   "tvTypes": [
    "Anime",
    "TvSeries",
    "AnimeMovie"
   ],
-  "iconUrl": "https://veranime.ninja/wp-content/uploads/2026/03/cropped-cropped-485dd3a5-d9ff-4223-a66c-26688335c706-scaled-1-1-32x32.png",
+  "iconUrl": "https://www.veranime.ninja/wp-content/uploads/2026/03/cropped-cropped-485dd3a5-d9ff-4223-a66c-26688335c706-scaled-1-1-32x32.png",
   "language": "mx",
   "fileSize": 0
  },
@@ -1591,7 +1591,7 @@
  },{
    "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/DoramasiaProvider.cs3",
    "status": 1,
-   "version": 13,
+   "version": 14,
    "apiVersion": 1,
    "name": "Doramasia",
    "internalName": "DoramasiaProvider",
