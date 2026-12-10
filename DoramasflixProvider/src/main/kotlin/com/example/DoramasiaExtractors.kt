@@ -104,7 +104,7 @@ class DoramasiaVidHide : ExtractorApi() {
                 Log.d(name, "probe ${v.key} -> code=$code len=${body.length} seg=${segments.size} adOnly=$adOnly ok=$ok")
                 if (ok) good.add(V(v.key, finalUrl))
             }
-            
+
             val emitted = linkedSetOf<V>()
             resolved.firstOrNull { it.key == "hls4" }?.let { emitted.add(it) }
             emitted.addAll(good)

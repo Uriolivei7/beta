@@ -8,7 +8,7 @@ import android.content.Context
 @CloudstreamPlugin
 class DoramasiaPlugin: Plugin() {
     override fun load(context: Context) {
-        Log.i("Doramasia", "BUILD v12 cargado - VidHide packer robusto + posters episodios")
+        Log.i("Doramasia", "BUILD v14 cargado - VidHide emite hls4 para Cronet")
         registerMainAPI(DoramasiaProvider())
         registerExtractorAPI(DoramasiaVidHide())
     }

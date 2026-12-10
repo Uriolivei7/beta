@@ -43,7 +43,7 @@ class NinjaProvider : MainAPI() {
         const val SW_DUMP_JS = "(function(){try{NativeBridge.onHtml(document.documentElement.outerHTML);}catch(e){NativeBridge.onHtml('ERR:'+e);}})()"
     }
 
-    override var mainUrl = "https://veranime.ninja"
+    override var mainUrl = "https://www.veranime.ninja"
     override var name = "AnimeNINJA"
     override var lang = "mx"
     override val hasMainPage = true
@@ -350,12 +350,16 @@ class NinjaProvider : MainAPI() {
 
     private suspend fun dooPlayerAjax(pageUrl: String, post: String, nume: String, type: String): String? {
         return try {
+
+            val origin = runCatching {
+                java.net.URL(pageUrl).let { "${it.protocol}://${it.host}" }
+            }.getOrDefault(mainUrl)
             val body = app.post(
-                "$mainUrl/wp-admin/admin-ajax.php",
+                "$origin/wp-admin/admin-ajax.php",
                 headers = mapOf(
                     "Referer" to pageUrl,
                     "X-Requested-With" to "XMLHttpRequest",
-                    "Origin" to mainUrl,
+                    "Origin" to origin,
                 ),
                 data = mapOf(
                     "action" to "doo_player_ajax",
