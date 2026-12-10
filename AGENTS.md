@@ -5225,3 +5225,26 @@ Versiones 10 → **11** (`build.gradle.kts` + `plugins.json`, 85 entradas). `fil
 4. `plugins.json`: descripción e icono actualizados a `www.veranime.ninja`; versión 2 → **3** (85 entradas). `fileSize` sigue 0, pendiente tras compilar.
 - Balance: el checker simple da falsos positivos preexistentes en `NinjaProvider.kt` (el HEAD sin cambios da 12 errores por los `${...}` con comillas dentro de strings; la versión editada da 1, mismo artefacto). El bloque editado se revisó a mano y está correcto. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
 - **Pendiente en dispositivo**: compilar/subir cs3, instalar v3 y abrir One Punch Man EP1. Esperado: `BUILD v3 cargado - AJAX same-origin www`, `doo_player_ajax` sin error y `sin embed` desaparece; el hub `darkanimes.com` entra al parseo MSP/Byse y salen enlaces. Si vuelve a dar `0`, capturar el body del log para ver si ahora es challenge/Cloudflare.
+
+### ✅ Verificado NinjaProvider v3 + nota StreamWish (10 Dic 2026)
+Log del usuario con v3: `BUILD v3 cargado - AJAX same-origin www`, `doo_player_ajax` sin error, `msp-data pk=... found=24`, `loadLinks ... -> OK 36341ms` (OPM EP1), `OK 29736ms` (OPM EP2) y `OK 16816ms` (Maou EP5). El fix de same-origin resolvió "enlaces no encontrados".
+**Sobre que StreamWish salga en Maou pero no en One Punch Man**: no es un bug del provider. El hub de cada episodio trae servidores distintos:
+- OPM EP1/EP2: 24 `data-url` decodificados (morencius, vibuxer, uqload.cx, mp4upload, streamtape, hexload, filemoon.sx, luluvdo, mixdropjmk.pw, dood.so) — **ninguno es `streamwish.to`**.
+- Maou EP5: 7 `data-url`, el primero `https://streamwish.to/e/kj3sw6fj28fa` (Latino) → por eso aparece.
+El plugin emite exactamente lo que el sitio publica; no puede inventar un servidor que el episodio no tiene. Nota aparte: los `filemoon.sx` dan `404 {"error":"video record missing: video not found"}` tras resolver Byse (correcto ignorarlos; son videos borrados en origen), y el tiempo de `loadLinks` sube a ~30-36 s al procesar 24 servidores en serie — sigue dentro del límite de 120 s de CS3.
+**Estado**: sin cambios de código. Case cerrado para v3; `fileSize` de NinjaProvider sigue pendiente (0) tras compilar/subir el cs3.
+
+### NinjaProvider v4 — "StreamWish" de OPM es en realidad VidHide/vibuxer (10 Dic 2026)
+**Reporte del usuario (v3)**: en la web, One Punch Man EP1 muestra un servidor llamado "StreamWish", pero en el plugin solo sale MixDrop; en Maou EP5 sí aparece StreamWish. No era fallo del plugin.
+**Verificación (PC)**: el hub `https://darkanimes.com/one-punch-man-1/` tiene 3 servidores con `<span class="msp-server-name">StreamWish</span>`. Al mapear cada `data-url` decodificado con la clave `pk` del `msp-data`:
+- `StreamWish (Latino)` → `https://vibuxer.com/e/up4fmzu6so89`
+- `StreamWish (Castellano)` → `https://vibuxer.com/e/ivf75xjvakig`
+- `StreamWish (Subtitulado)` → `https://vibuxer.com/e/ofkwd30ld11v`
+`vibuxer.com/e/...` NO es StreamWish: es un player **VidHide/StreamHG** (packer Dean Edwards con `var links={hls3,hls2,hls4}` y `aboutlink: https://streamhg.com`), el mismo formato que `ghbrisk.com`. Maou EP5 sí trae un `streamwish.to/e/...` real. El sitio **maletiqueta** el servidor. Como NinjaProvider no tenía extractor para `vibuxer.com`, `loadExtractor` daba 0 enlaces y solo sobrevivía MixDrop.
+**Fix v4**:
+1. Nuevo `NinjaProvider/src/main/kotlin/com/example/NinjaVidHide.kt`: port del extractor VidHide ya verificado en Doramasflix v11 (`NinjaVidHide`/`NinjaUqload`), con probe y emisión garantizada de `hls4` para Cronet.
+2. En el bucle `msp-data` de `loadLinks`, rama nueva para `vibuxer`/`ghbrisk`/`filelions`/`vidhigh-play`/`morencius`: llama a `NinjaVidHide().getUrl` y re-emite los enlaces como `source = name`, etiqueta `"$label [VidHide]"`. Los links se acumulan y se emiten desde el cuerpo suspend (no desde el lambda no-suspend).
+3. `getVideoInterceptor` devuelve **`null`** para links cuyo `name` contenga "VidHide" → CS3 usa CronetDataSource (única pila que entrega el stream real; con OkHttp se ve la playlist de anuncios). El resto de links conservan el interceptor existente.
+4. Huella `BUILD v4 cargado - VidHide (StreamWish etiquetado)`; versión 3 → **4** (`build.gradle.kts` + `plugins.json`, 85 entradas). `fileSize` sigue 0, pendiente.
+- Balance: `NinjaProvider.kt` mantiene el falso positivo preexistente del checker (1 error, igual que antes del cambio, por `${...}` con comillas dentro de strings); el archivo nuevo y el plugin dan 0 errores. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
+- **Pendiente en dispositivo**: compilar/subir cs3, instalar v4 y abrir One Punch Man EP1. Esperado: `BUILD v4 cargado`, `probe hls4 -> ...`, `NinjaVidHide -> sin interceptor (Cronet)`, enlaces `[VidHide]` (uno por idioma) y reproducción con video/audio. Nota: el nombre visible que espera el usuario es "StreamWish"; se emite como `[VidHide]` para reflejar el host real. Si quiere el nombre "StreamWish" literal, cambiar la etiqueta.

@@ -78,6 +78,11 @@ class NinjaProvider : MainAPI() {
     )
 
     override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? {
+
+        if (extractorLink.name.contains("VidHide", ignoreCase = true)) {
+            Log.d(TAG, "VidHide -> sin interceptor (Cronet): ${extractorLink.url.take(90)}")
+            return null
+        }
         return object : Interceptor {
             override fun intercept(chain: Interceptor.Chain): Response {
                 val request = chain.request()
@@ -643,6 +648,25 @@ class NinjaProvider : MainAPI() {
                     }
                     val fixed = fixMirrorHost(decoded)
                     Log.d(TAG, "loadLinks msp-data decodificado: $fixed ($langName)")
+                    if (fixed.contains("vibuxer", ignoreCase = true) || fixed.contains("ghbrisk", ignoreCase = true) ||
+                        fixed.contains("filelions", ignoreCase = true) || fixed.contains("vidhigh-play", ignoreCase = true) ||
+                        fixed.contains("morencius", ignoreCase = true)) {
+                        
+                        val vhLinks = mutableListOf<ExtractorLink>()
+                        NinjaVidHide().getUrl(fixed, embedUrl, subtitleCallback) { link ->
+                            if (link.url.isNotBlank()) vhLinks.add(link)
+                        }
+                        for (link in vhLinks) {
+                            callback(newExtractorLink(name, "$label [VidHide]", link.url, link.type) {
+                                this.quality = link.quality
+                                this.referer = link.referer
+                                this.headers = link.headers
+                            })
+                            found = true
+                        }
+                        if (vhLinks.isNotEmpty()) continue
+                        Log.w(TAG, "loadLinks VidHide sin enlaces: $fixed")
+                    }
                     if (fixed.contains("filemoon", ignoreCase = true) || fixed.contains("byse", ignoreCase = true)) {
                         if (emitByse(fixed, embedUrl, subtitleCallback, callback, label)) {
                             found = true

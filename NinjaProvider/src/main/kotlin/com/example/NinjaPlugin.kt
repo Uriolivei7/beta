@@ -8,7 +8,7 @@ import android.content.Context
 @CloudstreamPlugin
 class NinjaPlugin : Plugin() {
     override fun load(context: Context) {
-        Log.i("AnimeNINJA", "BUILD v3 cargado - AJAX same-origin www")
+        Log.i("AnimeNINJA", "BUILD v4 cargado - VidHide (StreamWish etiquetado)")
         NinjaProvider.pluginContext = context
         registerMainAPI(NinjaProvider())
     }
