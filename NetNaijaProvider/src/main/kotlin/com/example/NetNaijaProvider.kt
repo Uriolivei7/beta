@@ -1,5 +1,6 @@
 package com.example
 
+import android.util.Log
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.JsonNode
@@ -29,7 +30,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 import java.security.MessageDigest
-import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class NetNaija : MainAPI() {
@@ -48,6 +49,8 @@ class NetNaija : MainAPI() {
 
     private val apiUrl = "https://h5-api.aoneroom.com"
     private val bff = "$apiUrl/wefeed-h5api-bff"
+
+    private val TAG = "NetNaija"
 
     private val tmdbApi = "https://api.themoviedb.org/3"
     private val tmdbKey = "1865f43a0549ca50d341dd9ab8b29f49"
@@ -150,37 +153,54 @@ class NetNaija : MainAPI() {
     @Volatile
     private var dynamicRows: List<MainPageData> = emptyList()
 
-    @Volatile
-    private var homeRowsFuture: CompletableFuture<Unit>? = null
+    // CompletableFuture es API 24+; el plugin compila con minSdk 21.
+    // CountDownLatch existe desde API 1 y hace el mismo trabajo aquí.
+    private class HomeRowsSignal {
+        private val latch = CountDownLatch(1)
+        @Volatile var done = false
+            private set
 
-    private val doneFuture = CompletableFuture.completedFuture(Unit)
+        fun complete() {
+            done = true
+            latch.countDown()
+        }
+
+        fun await(timeoutMs: Long) {
+            try {
+                latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
+    @Volatile
+    private var homeRowsFuture: HomeRowsSignal? = null
 
     private fun homeRowsFresh(): Boolean =
         homeSectionsCache.isNotEmpty() && System.currentTimeMillis() - homeCacheTime < homeCacheTtl
 
     @Synchronized
-    private fun refreshHomeRowsAsync(): CompletableFuture<Unit> {
-        if (homeRowsFresh()) return doneFuture
+    private fun refreshHomeRowsAsync(): HomeRowsSignal {
+        if (homeRowsFresh()) return HomeRowsSignal().also { it.complete() }
         homeRowsFuture?.let { return it }
-        val future = CompletableFuture<Unit>()
-        homeRowsFuture = future
+        val signal = HomeRowsSignal()
+        homeRowsFuture = signal
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 homeSections()
             } catch (_: Exception) {} finally {
                 homeRowsFuture = null
-                future.complete(Unit)
+                signal.complete()
             }
         }
-        return future
+        return signal
     }
 
     // block briefly for the first /home on worker threads, never on the ui thread
     private fun awaitHomeRows() {
         if (homeRowsFresh()) return
-        try {
-            refreshHomeRowsAsync().get(4000, TimeUnit.MILLISECONDS)
-        } catch (_: Exception) {}
+        refreshHomeRowsAsync().await(4000L)
     }
 
     private fun buildDynamicRows(byTitle: Map<String, List<NetNaijaSubject>>): List<MainPageData> {
@@ -325,14 +345,20 @@ class NetNaija : MainAPI() {
         if (query.isBlank()) return emptyList()
         // the search api needs the bearer from the token bootstrap, the rendered
         // page only backs it up for when that call gets refused
-        apiSearch(query)?.let { return it }
+        apiSearch(query)?.let { results ->
+            Log.d(TAG, "search '$query' -> API ${results.size}")
+            return results
+        }
         return try {
             val html = app.get(
                 "$mainUrl/search-result?keyword=${URLEncoder.encode(query, "UTF-8")}",
                 headers = mapOf("User-Agent" to ua)
             ).text
-            parseSearchPage(html)
+            val results = parseSearchPage(html)
+            Log.d(TAG, "search '$query' -> HTML ${results.size}")
+            results
         } catch (_: Exception) {
+            Log.w(TAG, "search '$query' falló")
             emptyList()
         }
     }
@@ -368,21 +394,55 @@ class NetNaija : MainAPI() {
             val node = root.get(i)
             if (node is ObjectNode && node.has("items") && node.has("pager") && node.get("items").isNumber) {
                 val resolved = resolveNuxtNode(root, node.get("items").asInt(), 0) as? List<*> ?: continue
-                return resolved.mapNotNull { entry ->
-                    try {
-                        mapper.convertValue(entry, NetNaijaSubject::class.java).toSearchResponse()
-                    } catch (_: Exception) {
-                        null
+                var dropped = 0
+                val results = resolved.mapNotNull { entry ->
+                    val subject = subjectFromNuxt(root, entry)
+                    val response = subject?.toSearchResponse()
+                    if (response == null) {
+                        dropped++
+                        Log.w(TAG, "search NUXT descartado: ${(entry as? Map<*, *>)?.get("title") ?: "?"}")
                     }
+                    response
                 }
+                if (dropped > 0) Log.w(TAG, "search NUXT descartados=$dropped de=${resolved.size}")
+                return results
             }
         }
         return emptyList()
     }
 
     // nuxt flattens the page state into one array of indexes, resolve one level at a time
+    // Algunos items traen campos con tipos distintos (índices NUXT sin resolver,
+    // listas donde se espera texto). convertValue descartaba el item completo;
+    // aquí se lee campo por campo y solo se pierde el campo inválido.
+    private fun subjectFromNuxt(arr: ArrayNode, entry: Any?): NetNaijaSubject? {
+        val m = entry as? Map<*, *> ?: return null
+        fun value(key: String): Any? {
+            val v = m[key] ?: return null
+            return if (v is Number) resolveNuxtNode(arr, v.toInt(), 1) else v
+        }
+        fun str(key: String): String? = value(key) as? String
+        fun num(key: String): Int? = (value(key) as? Number)?.toInt()
+        val title = str("title") ?: return null
+        val path = str("detailPath") ?: return null
+        val coverUrl = (value("cover") as? Map<*, *>)?.get("url") as? String
+        return NetNaijaSubject(
+            subjectId = str("subjectId"),
+            subjectType = num("subjectType"),
+            title = title,
+            description = str("description"),
+            releaseDate = str("releaseDate"),
+            duration = num("duration"),
+            genre = str("genre"),
+            cover = coverUrl?.let { NetNaijaCover(url = it) },
+            countryName = str("countryName"),
+            imdbRatingValue = str("imdbRatingValue"),
+            detailPath = path
+        )
+    }
+
     private fun resolveNuxtNode(arr: ArrayNode, idx: Int, depth: Int): Any? {
-        if (idx < 0 || idx >= arr.size() || depth > 8) return null
+        if (idx < 0 || idx >= arr.size() || depth > 12) return null
         return when (val node = arr.get(idx)) {
             is ObjectNode -> {
                 val out = LinkedHashMap<String, Any?>()
@@ -774,13 +834,20 @@ class NetNaija : MainAPI() {
         val path = detailPath ?: return null
         val poster = cover?.url
         val isMovie = subjectType == 1
+        // CloudStream deduplica resultados por url: las variantes de idioma pueden
+        // compartir detailPath. Un sufijo único por subjectId/título evita que una
+        // se pierda; load() ignora la query (substringBefore("?")).
+        val unique = "?v=" + URLEncoder.encode(
+            listOfNotNull(subjectId, title).joinToString("_"), "UTF-8"
+        )
+        val url = "$mainUrl/movieDetail/$path$unique"
         return if (isMovie) {
-            newMovieSearchResponse(title, "$mainUrl/movieDetail/$path", TvType.Movie) {
+            newMovieSearchResponse(title, url, TvType.Movie) {
                 this.posterUrl = poster
                 this.year = releaseDate?.substringBefore("-")?.toIntOrNull()
             }
         } else {
-            newTvSeriesSearchResponse(title, "$mainUrl/movieDetail/$path", TvType.TvSeries) {
+            newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
                 this.posterUrl = poster
                 this.year = releaseDate?.substringBefore("-")?.toIntOrNull()
             }
