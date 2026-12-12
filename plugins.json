@@ -1605,5 +1605,26 @@
    ],
    "iconUrl": "https://assets.seriesapi.co/brands/doramasia/favicon/favicon-1784588349404-32.png",
    "language": "mx",
+   "fileSize": 0},{
+   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/NetNaijaProvider.cs3",
+   "status": 1,
+   "version": 1,
+   "apiVersion": 1,
+   "name": "NetNaija",
+   "internalName": "NetNaijaProvider",
+   "authors": [
+    "raghav",
+    "Ranita"
+   ],
+   "description": "NetNaija - Películas, series y anime en HD con múltiples idiomas",
+   "tvTypes": [
+    "Movie",
+    "TvSeries",
+    "Anime",
+    "AnimeMovie",
+    "OVA"
+   ],
+   "iconUrl": "https://cdn.aptoide.com/imgs/9/7/c/97c80794a7f0fc0b43ea49090343c49d_icon.png",
+   "language": "en",
    "fileSize": 0
   }]
