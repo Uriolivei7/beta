@@ -5338,3 +5338,26 @@ Huella `BUILD v5 cargado - filtro de contenido adulto`. Versión 4 → **5** (`b
 Huella `BUILD v6 cargado - validacion adulta en busqueda`. Versión 5 → **6** (`build.gradle.kts` + `plugins.json`, 86 entradas). `fileSize` sigue 0, pendiente. Balance 0 errores en los 5 `.kt`. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetNaijaProvider:make --console=plain -q`.
 - **Coste**: la búsqueda añade hasta 30 `GET /detail` en paralelo (~2-4 s en la práctica) y queda cacheado por sesión.
 - **Pendiente en dispositivo**: compilar/subir cs3, instalar v6 y buscar `adams sweet agony` / `bride of the goblin`: no deben aparecer. Si alguno aparece, el log `search '...' -> HTML N` dirá el conteo y habrá que revisar si el `detailPath` no matchea el patrón esperado.
+
+## ReanimeProvider — subtítulos vacíos: falta Referer en el SubtitleFile (12 Dic 2026 v3)
+
+**Síntoma (log del usuario)**: `loadLinks Re:ANIME HD-2 OK` y `loadLinks Re:ANIME HD-2: 17 subs emitidos`, pero la lista de subtítulos del reproductor sale vacía. El usuario indicó que con `Reanime.cs3` (manifest `com.phisher98.ReanimePlugin`, v6) los subtítulos sí se ven llenos.
+
+**Diagnóstico (descompilado el `Reanime.cs3` con jadx + verificado en vivo)**:
+- El `cs3` de referencia pone `Referer: https://flixcloud.cc/` **en el `SubtitleFile`** (`Reanime$resolveFlixEmbed$3$1$1.java:44`) y en el `ExtractorLink` (`Reanime$resolveFlixEmbed$4.java:44`). Nuestro provider v2 ponía el Referer solo en el link, no en los subtítulos.
+- Los subtítulos viven en otro host (`lostdreamland.cc/subtitles/<uuid>/<lang>_N.ass`). Medido con el embed real de Dead Account EP1 (`flixcloud.cc/e/1wta5lmsqxus?v=1`, 17 subtítulos):
+  | Petición del `.ass` | Resultado |
+  |---|---|
+  | Sin `Referer` | **404**, 26 B (`{"error":"Item n...`) |
+  | `Referer: https://flixcloud.cc/` | **200**, 57523 B (`[Script Info]...`) |
+  | UA Chrome/149 del provider + `Accept-Language` + `Referer` | **200**, 57523 B |
+- O sea no era un problema de emisión ni de formato ASS: CS3 descargaba 0 bytes por el 404 y por eso los 17 subtítulos aparecían vacíos.
+
+**Fix v3 (`ReanimeProvider.kt:658`)**: `newSubtitleFile(subName, subUrl) { this.headers = mapOf("Referer" to FLIX_REFERER, "User-Agent" to browserHeaders["User-Agent"]) }`. El path `processSourcesResponse` del cs3 no pone headers, pero ese flujo es distinto (fuentes `/sources`, no flixcloud) y no se tocó.
+
+**Huella**: `BUILD v3 cargado - Referer en subtitulos flixcloud` en `ReanimePlugin.load()`.
+
+**Estado**: versiones a **3** (`ReanimeProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 20000, pendiente tras compilar. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :ReanimeProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: compilar/subir cs3, instalar v3 y abrir Dead Account EP1. Esperado: huella `BUILD v3 cargado`, `17 subs emitidos` y ahora la lista de subtítulos con los 17 idiomas; al seleccionar uno debe cargar el texto del ASS.
+- **Regla para el repo**: los archivos de subtítulos pueden exigir el mismo `Referer` que el video (aquí `https://flixcloud.cc/`, host distinto del CDN `lostdreamland.cc`). Si los subtítulos se emiten pero aparecen vacíos, revisar los headers del `SubtitleFile` antes de culpar al parseo.
