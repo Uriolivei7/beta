@@ -73,17 +73,12 @@ class NetNaija : MainAPI() {
         "User-Agent" to ua
     )
 
-    // browse channels used by the site's movies / tv-series / animated-series pages
     private val moviesChannel = 1
     private val seriesChannel = 2
     private val animeChannel = 1006
-
-    // ranking menu ids from the site's ranking-list page
     private val trendingAnimeRanking = "62133389738001440"
     private val top100AnimeRanking = "1513079728666723416"
-
     private val mapper: ObjectMapper = jacksonObjectMapper()
-
     private var jwtToken: String? = null
     private val tokenMutex = Mutex()
 
@@ -108,7 +103,6 @@ class NetNaija : MainAPI() {
         return null
     }
 
-    // rows all want a token at once, single flight on the lightest list endpoint
     private suspend fun ensureToken(): String {
         jwtToken?.let { return it }
         return tokenMutex.withLock {
@@ -124,7 +118,6 @@ class NetNaija : MainAPI() {
         }
     }
 
-    // play calls need the cookie, list calls need the bearer
     private suspend fun authHeaders(extra: Map<String, String> = emptyMap()): Map<String, String> {
         val token = ensureToken()
         val headers = baseHeaders.toMutableMap()
@@ -138,23 +131,15 @@ class NetNaija : MainAPI() {
         return headers
     }
 
-    // one /home response holds every section and the rows load in parallel,
-    // so cache it behind the mutex and share across them
     private val homeMutex = Mutex()
     private val homeCacheTtl = 10 * 60_000L
-
     @Volatile
     private var homeSectionsCache: Map<String, List<NetNaijaSubject>> = emptyMap()
-
     @Volatile
     private var homeCacheTime = 0L
-
-    // /home sections are region targeted, build the rows from whatever it returns
     @Volatile
     private var dynamicRows: List<MainPageData> = emptyList()
 
-    // CompletableFuture es API 24+; el plugin compila con minSdk 21.
-    // CountDownLatch existe desde API 1 y hace el mismo trabajo aquí.
     private class HomeRowsSignal {
         private val latch = CountDownLatch(1)
         @Volatile var done = false
@@ -197,7 +182,6 @@ class NetNaija : MainAPI() {
         return signal
     }
 
-    // block briefly for the first /home on worker threads, never on the ui thread
     private fun awaitHomeRows() {
         if (homeRowsFresh()) return
         refreshHomeRowsAsync().await(4000L)
@@ -240,7 +224,7 @@ class NetNaija : MainAPI() {
                 homeSectionsCache = byTitle
                 homeCacheTime = System.currentTimeMillis()
                 val rows = buildDynamicRows(byTitle)
-                // keep the old list when unchanged so row indexes stay stable for pagination
+
                 if (rows.map { it.data } != dynamicRows.map { it.data }) {
                     dynamicRows = rows
                 }
@@ -281,7 +265,6 @@ class NetNaija : MainAPI() {
             return rows
         }
 
-    // the site decorates section titles with emoji and symbols
     private fun cleanSectionTitle(title: String): String =
         title.replace(Regex("[^\\p{L}\\p{N} &+\\[\\]().'-]"), "").trim()
 
@@ -324,7 +307,7 @@ class NetNaija : MainAPI() {
                 }
 
                 key.startsWith("home:") -> {
-                    // curated site sections carry a fixed set of items
+
                     if (page > 1) return newHomePageResponse(request.name, emptyList(), hasNext = false)
                     val rawTitle = key.removePrefix("home:")
                     val items = homeSections()[rawTitle].orEmpty().mapNotNull { it.toSearchResponse() }
@@ -343,8 +326,7 @@ class NetNaija : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> {
         mainUrl = FirebaseDomainHelper.getDomain("netnaija") ?: mainUrl
         if (query.isBlank()) return emptyList()
-        // the search api needs the bearer from the token bootstrap, the rendered
-        // page only backs it up for when that call gets refused
+
         apiSearch(query)?.let { results ->
             Log.d(TAG, "search '$query' -> API ${results.size}")
             return results
@@ -411,10 +393,6 @@ class NetNaija : MainAPI() {
         return emptyList()
     }
 
-    // nuxt flattens the page state into one array of indexes, resolve one level at a time
-    // Algunos items traen campos con tipos distintos (índices NUXT sin resolver,
-    // listas donde se espera texto). convertValue descartaba el item completo;
-    // aquí se lee campo por campo y solo se pierde el campo inválido.
     private fun subjectFromNuxt(arr: ArrayNode, entry: Any?): NetNaijaSubject? {
         val m = entry as? Map<*, *> ?: return null
         fun value(key: String): Any? {
@@ -526,7 +504,7 @@ class NetNaija : MainAPI() {
             NetNaijaSources.register(dubs.mapNotNull { sourceLabel(it) })
 
             if (tvType == TvType.Movie || seasons.isEmpty()) {
-                // store all dub subjectIds so loadLinks can fetch each audio
+
                 val movieData = NetNaijaEpisodeData(dubs = dubs, season = 0, episode = 0).toJson()
                 return newMovieLoadResponse(title, url, tvType, movieData) {
                     this.posterUrl = poster
@@ -572,8 +550,6 @@ class NetNaija : MainAPI() {
         }
     }
 
-    // the site has no title artwork of its own, pull the official clear logo
-    // from tmdb so the info page shows the real poster typography
     private suspend fun tmdbGet(path: String, params: String): JsonNode? {
         return try {
             mapper.readTree(app.get("$tmdbApi$path?api_key=$tmdbKey$params").text)
@@ -601,7 +577,6 @@ class NetNaija : MainAPI() {
             }
         }
 
-        // no english artwork, take the best voted one from any language
         var best: JsonNode? = null
         var bestVotes = -1.0
         for (node in logos) {
@@ -673,17 +648,13 @@ class NetNaija : MainAPI() {
 
         NetNaijaSources.register(epData.dubs.mapNotNull { sourceLabel(it) })
 
-        // a source turned off in the settings is skipped entirely, its play
-        // endpoint is never touched
         val dubs = epData.dubs.filter { dub ->
             sourceLabel(dub)?.let { NetNaijaSources.isEnabled(it) } == true
         }
         var found = false
 
-        // soft subs only hang off the original audio stream, pull them once at the end
         var captionStream: Triple<String, String, String>? = null
 
-        // one source per audio track, cloudstream's audioTracks can't handle dash manifests
         dubs.forEach { dub ->
             val dubSubjectId = dub.subjectId ?: return@forEach
             val dubDetailPath = dub.detailPath ?: return@forEach
@@ -796,7 +767,6 @@ class NetNaija : MainAPI() {
         return found
     }
 
-    // "English dub" -> English Dub, "Arabic sub" -> Arabic Hardsub
     private fun sourceLabel(dub: NetNaijaDub): String? {
         val lanName = dub.lanName ?: return null
         if (dub.original == true) return "Original"
@@ -804,7 +774,7 @@ class NetNaija : MainAPI() {
         if (base.isEmpty()) return null
         val pretty = when (base.lowercase()) {
             "ptbr" -> "PT-BR"
-            "esla" -> "Latin American"
+            "esla" -> "SpanishLATAM"
             else -> base.replaceFirstChar { it.uppercase() }
         }
         return if (dub.type == 1) "$pretty Hardsub" else "$pretty Dub"
@@ -834,9 +804,7 @@ class NetNaija : MainAPI() {
         val path = detailPath ?: return null
         val poster = cover?.url
         val isMovie = subjectType == 1
-        // CloudStream deduplica resultados por url: las variantes de idioma pueden
-        // compartir detailPath. Un sufijo único por subjectId/título evita que una
-        // se pierda; load() ignora la query (substringBefore("?")).
+
         val unique = "?v=" + URLEncoder.encode(
             listOfNotNull(subjectId, title).joinToString("_"), "UTF-8"
         )

@@ -10,13 +10,11 @@ object NetNaijaSources {
     private const val DISABLED_KEY = "netnaija_disabled_sources"
     private const val KNOWN_KEY = "netnaija_known_sources"
 
-    // every audio track the platform is known to carry, new ones found while
-    // browsing get merged in so the settings list stays complete
     private val seedSources = listOf(
         "Original",
         "Arabic Dub", "English Dub", "French Dub", "Hindi Dub", "Indonesian Dub",
         "Kannada Dub", "Malayalam Dub", "Portuguese Dub", "PT-BR Dub", "Russian Dub",
-        "Spanish Dub", "Latin American Dub", "Tagalog Dub", "Tamil Dub", "Telugu Dub",
+        "Spanish Dub", "SpanishLATAM Dub", "Tagalog Dub", "Tamil Dub", "Telugu Dub",
         "Arabic Hardsub", "English Hardsub", "Indonesian Hardsub", "Kurdish Hardsub",
         "Portuguese Hardsub", "Russian Hardsub", "Spanish Hardsub"
     )
