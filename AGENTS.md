@@ -5311,3 +5311,30 @@ Pendiente: que el usuario compile/instale v3 y confirme que en `we bare bears` s
 **Fix v4**: reemplazado `CompletableFuture<Unit>` por una clase interna `HomeRowsSignal` basada en `CountDownLatch` (API 1): `complete()` hace `countDown()`, `await(timeoutMs)` usa `latch.await(ms, TimeUnit.MILLISECONDS)` y restaura el flag de interrupción. `refreshHomeRowsAsync()` devuelve esa señal; el early-return crea una señal ya completada; `awaitHomeRows()` llama a `await(4000L)`. `import CompletableFuture` → `import CountDownLatch`. Comportamiento idéntico (espera breve de 4 s al primer `/home` en hilos de trabajo).
 Huella `BUILD v4 cargado - sin CompletableFuture`. Versión 3 → **4** (`build.gradle.kts` + `plugins.json`, 86 entradas). `fileSize` sigue 0, pendiente. Balance 0 errores en los 5 `.kt`, sin referencias a `CompletableFuture`. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetNaijaProvider:make --console=plain -q`.
 **Regla para el repo**: no usar `CompletableFuture` ni otras APIs 24+ en plugins con minSdk 21 (`ConcurrentHashMap.computeIfAbsent` ya estaba documentado; se suma esta).
+
+### NetNaijaProvider v5 — filtro de contenido adulto (12 Dic 2026)
+**Pedido del usuario**: evitar películas/animes pornográficos y hentai en catálogo, búsqueda y reproducción.
+**Dato clave verificado**: la API de NetNaija trae un campo explícito `isPornographic` (en el item de ejemplo `Lucifer` viene `false`), y el `__NUXT_DATA__` de la página de búsqueda también incluye la clave `isPornographic`. Los títulos hentai se detectan además por descripción (contienen "hentai", "porn", etc.).
+**Fix v5**:
+1. `NetNaijaSubject` gana `@JsonProperty("isPornographic") val isPornographic: Boolean?`.
+2. `subjectFromNuxt()` mapea ese campo (con resolución de índices NUXT).
+3. Nueva helper `isAdultSubject(s)`: `true` si `isPornographic == true` o si título/género/descripción coinciden con `ADULT_RE` = `(?i)(hentai|porn(?:ographic|star)?|\bxxx\b|adult (?:anime|video|manga)|\b18\+)`. Se evitó `sex` a secas para no borrar títulos legítimos (p.ej. "Sex Education").
+4. `toSearchResponse()` devuelve `null` para adultos → filtra home, búsqueda, recomendaciones y tarjetas de un solo punto.
+5. `load()` devuelve `null` con log `load: contenido adulto omitido: <título>` si el detalle es adulto → un favorito antiguo tampoco abre contenido adulto.
+- `loadLinks()` no hace falta: no recibe el flag y `load()` ya bloquea la entrada.
+Huella `BUILD v5 cargado - filtro de contenido adulto`. Versión 4 → **5** (`build.gradle.kts` + `plugins.json`, 86 entradas). `fileSize` sigue 0, pendiente. Balance 0 errores en los 5 `.kt`. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetNaijaProvider:make --console=plain -q`.
+- **Pendiente en dispositivo**: compilar/subir cs3, instalar v5 y buscar `hentai` / `porn`: las listas deben salir vacías (o sin esos títulos). Si algún título adulto se cuela, compartir el título para ampliar el regex sin tocar títulos legítimos.
+
+### NetNaijaProvider v6 — cierre del hueco de búsqueda: el NUXT miente (12 Dic 2026)
+**Reporte del usuario**: dos títulos adultos se colaban y uno mostraba póster de mujer desnuda: `adams-sweet-agony-mNDFObw1zL2` y `bride-of-the-goblin-YolHW2t1mA`.
+**Verificado en vivo (API `/detail`)**: ambos devuelven `isPornographic: true`; Adam's además `genre: "Anime,Short,Adult"`, Bride of the Goblin `genre: "Anime"` con `isPornographic: true`.
+**Causa raíz del hueco**: el `__NUXT_DATA__` de `/search-result` (de donde salen TODOS los resultados de búsqueda, porque `POST /subject/search` da 400 `invalid token`) devuelve **`isPornographic: false`** incluso para esos dos títulos. El filtro de v5 confiaba en ese flag y en el género, que para Bride of the Goblin es solo `Anime` → se colaba con su póster. Adicionalmente, es probable que el `.cs3` v5 aún no estuviera instalado.
+**Comprobado además**: `/home` (618 items) y `/subject/trending?perPage=100` traen siempre `isPornographic: false` y no incluyen esos títulos → el único vector real es la búsqueda.
+**Fix v6**:
+1. `ADULT_GENRES = {adult, hentai, erotic, erotica, porn, pornography, 18+}` y `isAdultSubject()` ahora tokeniza `genre` (split por coma, lowercase) y bloquea si algún token está en ese set → Adam's cae por `Adult` sin depender del flag.
+2. Nueva `validateAdultResults(results)`: para los primeros 30 resultados consulta `GET $bff/detail?detailPath=<path>` (el detalle SÍ trae el flag correcto) en paralelo con `amap`, `timeout = 10L`, y descarta los adultos. Cache en memoria `adultCache` por `detailPath` para no repetir en búsquedas siguientes. `CancellationException` se relanza; cualquier otro error es fail-open (no oculta resultados legítimos).
+3. `search()` aplica la validación tanto a la rama API como a la rama HTML/NUXT.
+4. `load()` sigue bloqueando adultos (v5) para favoritos antiguos.
+Huella `BUILD v6 cargado - validacion adulta en busqueda`. Versión 5 → **6** (`build.gradle.kts` + `plugins.json`, 86 entradas). `fileSize` sigue 0, pendiente. Balance 0 errores en los 5 `.kt`. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetNaijaProvider:make --console=plain -q`.
+- **Coste**: la búsqueda añade hasta 30 `GET /detail` en paralelo (~2-4 s en la práctica) y queda cacheado por sesión.
+- **Pendiente en dispositivo**: compilar/subir cs3, instalar v6 y buscar `adams sweet agony` / `bride of the goblin`: no deben aparecer. Si alguno aparece, el log `search '...' -> HTML N` dirá el conteo y habrá que revisar si el `detailPath` no matchea el patrón esperado.

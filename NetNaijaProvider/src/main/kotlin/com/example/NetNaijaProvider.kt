@@ -33,6 +33,14 @@ import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+private val ADULT_RE = Regex(
+    "(?i)(hentai|porn(?:ographic|star)?|\\bxxx\\b|adult (?:anime|video|manga)|\\b18\\+)"
+)
+
+// Géneros que el propio sitio usa para marcar material adulto (visto en el
+// detalle de Adam's Sweet Agony: "Anime,Short,Adult").
+private val ADULT_GENRES = setOf("adult", "hentai", "erotic", "erotica", "porn", "pornography", "18+")
+
 class NetNaija : MainAPI() {
     override var mainUrl = "https://netnaija.film"
     override var name = "NetNaija"
@@ -328,15 +336,16 @@ class NetNaija : MainAPI() {
         if (query.isBlank()) return emptyList()
 
         apiSearch(query)?.let { results ->
-            Log.d(TAG, "search '$query' -> API ${results.size}")
-            return results
+            val safe = validateAdultResults(results)
+            Log.d(TAG, "search '$query' -> API ${safe.size}")
+            return safe
         }
         return try {
             val html = app.get(
                 "$mainUrl/search-result?keyword=${URLEncoder.encode(query, "UTF-8")}",
                 headers = mapOf("User-Agent" to ua)
             ).text
-            val results = parseSearchPage(html)
+            val results = validateAdultResults(parseSearchPage(html))
             Log.d(TAG, "search '$query' -> HTML ${results.size}")
             results
         } catch (_: Exception) {
@@ -415,7 +424,8 @@ class NetNaija : MainAPI() {
             cover = coverUrl?.let { NetNaijaCover(url = it) },
             countryName = str("countryName"),
             imdbRatingValue = str("imdbRatingValue"),
-            detailPath = path
+            detailPath = path,
+            isPornographic = value("isPornographic") as? Boolean
         )
     }
 
@@ -465,6 +475,10 @@ class NetNaija : MainAPI() {
             extractTokenFromResponse(response)
             val data = parseJson<NetNaijaDetailResponse>(response.text).data ?: return null
             val subject = data.subject ?: return null
+            if (isAdultSubject(subject)) {
+                Log.d(TAG, "load: contenido adulto omitido: ${subject.title}")
+                return null
+            }
             val title = subject.title ?: return null
 
             val poster = subject.cover?.url
@@ -799,7 +813,45 @@ class NetNaija : MainAPI() {
         } catch (_: Exception) {}
     }
 
+    private fun isAdultSubject(s: NetNaijaSubject): Boolean {
+        if (s.isPornographic == true) return true
+        val genreTokens = s.genre.orEmpty()
+            .split(',')
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+        if (genreTokens.any { it in ADULT_GENRES }) return true
+        val text = listOfNotNull(s.title, s.genre, s.description).joinToString(" ")
+        return ADULT_RE.containsMatchIn(text)
+    }
+    private val adultCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    private suspend fun validateAdultResults(results: List<SearchResponse>): List<SearchResponse> {
+        if (results.isEmpty()) return results
+        val checked = results.take(30)
+        val flags = checked.amap { r ->
+            val path = r.url.substringAfterLast("/").substringBefore("?")
+            if (path.isBlank() || !path.contains("-")) return@amap false
+            adultCache[path] ?: try {
+                val resp = app.get(
+                    "$bff/detail?detailPath=$path",
+                    headers = authHeaders(),
+                    timeout = 10L
+                )
+                val subject = parseJson<NetNaijaDetailResponse>(resp.text).data?.subject
+                val adult = subject?.let { isAdultSubject(it) } ?: false
+                adultCache[path] = adult
+                adult
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+        }
+        return checked.filterIndexed { i, _ -> !flags[i] } + results.drop(30)
+    }
+
     private fun NetNaijaSubject.toSearchResponse(): SearchResponse? {
+        if (isAdultSubject(this)) return null
         val title = this.title ?: return null
         val path = detailPath ?: return null
         val poster = cover?.url
@@ -857,7 +909,8 @@ data class NetNaijaSubject(
     @JsonProperty("dubs") val dubs: List<NetNaijaDub>? = null,
     @JsonProperty("imdbRatingValue") val imdbRatingValue: String? = null,
     @JsonProperty("trailer") val trailer: NetNaijaTrailer? = null,
-    @JsonProperty("detailPath") val detailPath: String? = null
+    @JsonProperty("detailPath") val detailPath: String? = null,
+    @JsonProperty("isPornographic") val isPornographic: Boolean? = null
 )
 
 @JsonIgnoreProperties(ignoreUnknown = true)

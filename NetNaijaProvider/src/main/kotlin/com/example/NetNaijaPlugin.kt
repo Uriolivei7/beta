@@ -9,7 +9,7 @@ import com.example.settings.SourceSettingsFragment
 @CloudstreamPlugin
 class NetNaijaPlugin : Plugin() {
     override fun load(context: Context) {
-        Log.i("NetNaija", "BUILD v4 cargado - sin CompletableFuture")
+        Log.i("NetNaija", "BUILD v6 cargado - validacion adulta en busqueda")
         val api = NetNaija()
         registerMainAPI(api)
         api.warmUp()
