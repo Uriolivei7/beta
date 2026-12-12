@@ -5248,3 +5248,31 @@ El plugin emite exactamente lo que el sitio publica; no puede inventar un servid
 4. Huella `BUILD v4 cargado - VidHide (StreamWish etiquetado)`; versión 3 → **4** (`build.gradle.kts` + `plugins.json`, 85 entradas). `fileSize` sigue 0, pendiente.
 - Balance: `NinjaProvider.kt` mantiene el falso positivo preexistente del checker (1 error, igual que antes del cambio, por `${...}` con comillas dentro de strings); el archivo nuevo y el plugin dan 0 errores. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
 - **Pendiente en dispositivo**: compilar/subir cs3, instalar v4 y abrir One Punch Man EP1. Esperado: `BUILD v4 cargado`, `probe hls4 -> ...`, `NinjaVidHide -> sin interceptor (Cronet)`, enlaces `[VidHide]` (uno por idioma) y reproducción con video/audio. Nota: el nombre visible que espera el usuario es "StreamWish"; se emite como `[VidHide]` para reflejar el host real. Si quiere el nombre "StreamWish" literal, cambiar la etiqueta.
+
+### Estado real de los servidores de One Punch Man EP1 (10 Dic 2026)
+El usuario preguntó si que no aparezcan enlaces significa que tampoco reproducen en la web. Sondeo desde PC de los `data-url` decodificados del hub `darkanimes.com/one-punch-man-1/`:
+| Servidor | Resultado real |
+|---|---|
+| `streamtape.com/e/rrK6a3gyY0Fb1b7` | **404** (muerto) |
+| `www.mp4upload.com/embed-sesognvv42rp.html` | 200 "**Video removed**" (muerto) |
+| `luluvdo.com/e/8mmn97azv008` | timeout/000 (muerto o bloqueado) |
+| `hexload.com/embed-468875rxgfsm/` | 200 "**Video not found** \| DoodStream" (muerto) |
+| `dood.so/e/0ufol...` | 200 "**Video not found**" (muerto) |
+| `uqload.cx/embed-uq7v6789pvtg.html` | 200 "**File is no longer available as it expired or has been deleted**" (muerto) |
+| `filemoon.sx/e/...` | 404 `video record missing` (muerto; ya visto en logcat) |
+| `mixdropjmk.pw/e/9n70oxw6axek97` | **200, 78 KB, packer presente → vivo** (por eso aparece MixDrop) |
+| `vibuxer.com/e/...` (etiquetado "StreamWish") | player VidHide vivo → agregado en v4 |
+**Conclusión para este episodio**: sí, casi todos los que no aparecen están muertos en origen; la web tampoco los reproduce. Pero en general la ausencia NO siempre significa eso: también puede faltar mapeo de host en el plugin. Verificado en el jar: CS3 tiene Uqload para `.com/.co/.bz` (no `.cx`), Dood para `.la/.cx/.li/.pm` (no `.so`), StreamTape `.com/.net/.xyz`, Mp4Upload `.com`, Luluvdo/Lulustream/Luluvdoo, Hexload, MixDrop `.co/.bz`. `fixMirrorHost()` de NinjaProvider mapea uqload→`.cx` y no mapea `dood.so`, así que esos hosts podrían no emitir aunque el video estuviera vivo. No se cambió código por este análisis.
+
+## NetNaijaProvider — plugin nuevo desde GitHub (11 Dic 2026 v1)
+Origen: `https://github.com/KSHITIJ8473/raghav/tree/master/NetNaija` (autor raghav, código v23). Clonado con sparse-checkout a `%TEMP%\opencode\netnaija_repo`.
+**Viabilidad verificada en vivo (PC)**: `https://netnaija.film/` → 200 (1.6 MB HTML); `https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/trending?page=1&perPage=1` → 200 JSON con catálogo real; `https://cloudstreampluginhelper-default-rtdb.firebaseio.com/.json` → 200 con `netnaija_url=https://netnaija.film`. Sin Cloudflare bloqueante.
+**Arquitectura del plugin original**: MainAPI con API `h5-api.aoneroom.com/wefeed-h5api-bff`, token JWT vía `X-Client-Token` + cookie/ Bearer, home/search/detalle por GraphQL-ish REST, TMDB para metadatos, `loadLinks` con M3u8Helper y subtítulos. Firebase RTDB para resolver dominio. Ajustes de idioma por `data-lang` del sitio. UI de ajustes programática (`openSettings`) para desactivar fuentes de audio.
+**Port al repo (`NetNaijaProvider/`)**:
+- 5 archivos `.kt` renombrados de paquete `com.netnaija*` → `com.example*`: `NetNaijaProvider.kt` (40 KB), `NetNaijaPlugin.kt`, `NetNaijaSources.kt`, `FirebaseDomainHelper.kt`, `settings/SourceSettingsFragment.kt`. Manifest `com.example`.
+- **Eliminado** el módulo `donation/` (DonationManager + DonationDialogFragment) y la llamada `DonationManager.checkAndShow()` en `getMainPage` (regla del repo: sin código de donación).
+- **Fix de timeout**: `FirebaseDomainHelper` usaba `app.get(URL, timeout = 5000L)`; en NiceHttp el timeout va en SEGUNDOS → 5000 s sin timeout efectivo. Corregido a `5L`.
+- `build.gradle.kts`: versión 1 (fresh), `buildConfig = true`, dependencia material 1.12.0, y alineación Java+Kotlin a **JVM 11** a nivel de módulo (AppUtils.parseJson es inline JVM 11; el root fuerza 1.8). Patrón idéntico a ElChavo8TVProvider.
+- `plugins.json`: entrada `NetNaija` / `NetNaijaProvider` v1, `fileSize: 0`, 86 entradas, JSON válido.
+- Verificación: balance 0/0 en los 5 `.kt` con tokenizer que respeta raw strings; sin refs a Donation, kotlinx-serialization ni timeouts de 4+ dígitos. Intento de compilación aislada con `K2JVMCompiler` no concluyente por classpath incompleto (kotlin-reflect/appcompat), **no es error del código**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetNaijaProvider:make --console=plain -q`.
+- **Pendiente en dispositivo**: compilar, subir cs3, actualizar `fileSize`, instalar y probar home/search/detalle/loadLinks (varios idiomas de audio). Si el compilador reporta errores, pegar las líneas `e:`.

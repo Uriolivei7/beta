@@ -651,7 +651,7 @@ class NinjaProvider : MainAPI() {
                     if (fixed.contains("vibuxer", ignoreCase = true) || fixed.contains("ghbrisk", ignoreCase = true) ||
                         fixed.contains("filelions", ignoreCase = true) || fixed.contains("vidhigh-play", ignoreCase = true) ||
                         fixed.contains("morencius", ignoreCase = true)) {
-                        
+
                         val vhLinks = mutableListOf<ExtractorLink>()
                         NinjaVidHide().getUrl(fixed, embedUrl, subtitleCallback) { link ->
                             if (link.url.isNotBlank()) vhLinks.add(link)
