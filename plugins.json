@@ -1608,7 +1608,7 @@
    "fileSize": 0},{
    "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/NetNaijaProvider.cs3",
    "status": 1,
-   "version": 4,
+   "version": 6,
    "apiVersion": 1,
    "name": "NetNaija",
    "internalName": "NetNaijaProvider",
@@ -1624,7 +1624,7 @@
     "AnimeMovie",
     "OVA"
    ],
-   "iconUrl": "https://cdn.aptoide.com/imgs/9/7/c/97c80794a7f0fc0b43ea49090343c49d_icon.png",
+   "iconUrl": "https://netnaija.film/favicon.ico",
    "language": "en",
    "fileSize": 0
   }]
