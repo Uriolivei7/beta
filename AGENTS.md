@@ -5520,3 +5520,15 @@ Se conservan las 3 rondas de `/servers`, los 3 reintentos y el filtro de anuncio
 
 - **Pendiente en dispositivo**: instalar v8 y repetir Looney Tunes S1E7 **tras unos minutos** (para que pase el 429 de la prueba anterior). Esperado: `playlist de anuncios, se emite para Cronet`, `link: Servidor N [LAT] (M3U8, Unknown)` y reproducción. Si reproduce, caso cerrado; si el link se queda cargando, es el CDN sirviendo anuncios a esa sesión y no hay fix desde el plugin. Los títulos que ya funcionaban deben seguir igual y sin 429.
 - **Regla para el repo**: no usar el veredicto de OkHttp para descartar un enlace que el reproductor abre con Cronet; y no multiplicar rondas×intentos×servidores sin control, porque el API responde 429.
+
+## PelismasterProvider — v8 verificado y nombres/carga del catálogo (13 Dic 2026 v9)
+
+**v8 ✅ verificado en dispositivo**: Looney Tunes S1E7 reproduce con los 4 enlaces emitidos desde la playlist `/s/` que OkHttp veía como anuncios (`playlist de anuncios, se emite para Cronet`, `link: Servidor N [LAT] (M3U8, Unknown)`, `Using CronetDataSource`). Confirmado el diagnóstico: el veredicto de OkHttp no aplica al reproductor Cronet. También reprodujeron Barbie, La Ley y el Orden, Chapulín y Lucas y el espíritu de la Navidad (este último con un link `/s/` y otro `px1.../n/`). Sin 429 tras reducir peticiones.
+
+**Dos detalles solicitados por el usuario**:
+1. Los nombres salían `1. 1. nombreepisodio`. Causa: el texto de `span.ep-t` del sitio **ya incluye el número** (`1. Nombre`) y CloudStream lo vuelve a anteponer. En `parseEpisodes` se limpia el prefijo con `Regex("^\\d+(?:[.)]|\\s*-\\s*)\\s*")`; si no queda texto, se usa `Episodio $n`.
+2. `load()` tardaba demasiado en series grandes ("El Chapulín Colorado", 2543 episodios): `loadEpisodes` recorría las temporadas **secuencialmente** con un `app.get` de hasta 40 s cada una. Ahora todas las páginas de temporada se piden en paralelo con `amap`, se conserva el orden de la lista y se añade el log `loadEpisodes temporadas=N episodios=M en Xms`.
+
+**Estado**: versiones a **9** (`PelismasterProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :PelismasterProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar v9 y comprobar que La oferta y El Chapulín muestran `1. nombre` (sin duplicado) y que `loadEpisodes ... en Xms` baja respecto a antes. La reproducción no se toca.

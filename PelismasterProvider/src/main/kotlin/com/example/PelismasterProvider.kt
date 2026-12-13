@@ -161,25 +161,30 @@ class PelismasterProvider : MainAPI() {
     }
 
     private suspend fun loadEpisodes(seriesUrl: String, firstDoc: Document): List<Episode> {
-        val eps = ArrayList<Episode>()
+        val start = System.currentTimeMillis()
         val seasonHrefs = firstDoc.select("a[href*='/season/']")
             .map { it.attr("href") }
             .filter { it.isNotBlank() }
             .distinct()
-        if (seasonHrefs.isEmpty()) {
-            eps.addAll(parseEpisodes(firstDoc, 1))
-            return eps
-        }
-        for (href in seasonHrefs) {
+        if (seasonHrefs.isEmpty()) return parseEpisodes(firstDoc, 1)
+        
+        val pages = seasonHrefs.amap { href ->
             val season = Regex("/season/(\\d+)").find(href)?.groupValues?.get(1)?.toIntOrNull() ?: 1
             val doc = try {
                 if (href == seriesUrl) firstDoc else app.get(fixUrl(href), timeout = 40L).document
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "temporada $season fallo: ${e.message}")
-                continue
+                null
             }
-            eps.addAll(parseEpisodes(doc, season))
+            season to doc
         }
+        val eps = ArrayList<Episode>()
+        for ((season, doc) in pages) {
+            if (doc != null) eps.addAll(parseEpisodes(doc, season))
+        }
+        Log.d(TAG, "loadEpisodes temporadas=${seasonHrefs.size} episodios=${eps.size} en ${System.currentTimeMillis() - start}ms")
         return eps
     }
 
@@ -189,12 +194,16 @@ class PelismasterProvider : MainAPI() {
             val n = Regex("/episode/(\\d+)").find(href)?.groupValues?.get(1)?.toIntOrNull()
                 ?: return@mapNotNull null
             val poster = a.selectFirst("span.ep-img img")?.attr("src")
-            val label = a.selectFirst("span.ep-t")?.text()?.trim()?.takeIf { it.isNotEmpty() }
+            val label = a.selectFirst("span.ep-t")?.text()?.trim()
+
+            val cleanLabel = label
+                ?.replace(Regex("^\\d+(?:[.)]|\\s*-\\s*)\\s*"), "")
+                ?.takeIf { it.isNotBlank() }
             val duration = a.selectFirst("span.ep-d")?.text()?.trim()
             newEpisode(fixUrl(href)) {
                 this.episode = n
                 this.season = season
-                this.name = label ?: "Episodio $n"
+                this.name = cleanLabel ?: "Episodio $n"
                 this.posterUrl = poster
                 if (!duration.isNullOrBlank()) {
                     Regex("(\\d+)\\s*h").find(duration)?.groupValues?.get(1)?.toIntOrNull()?.let { h ->
@@ -502,7 +511,7 @@ class PelismasterProvider : MainAPI() {
                 }
                 if (isAdOnlyPlaylist(body, videoUrl, referer)) {
                     if (allowAds) {
-                        
+
                         Log.w(TAG, "playlist de anuncios, se emite para Cronet: ${videoUrl.take(70)}")
                         return Qualities.Unknown
                     }
