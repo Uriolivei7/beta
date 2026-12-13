@@ -5532,3 +5532,18 @@ Se conservan las 3 rondas de `/servers`, los 3 reintentos y el filtro de anuncio
 **Estado**: versiones a **9** (`PelismasterProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :PelismasterProvider:make --console=plain -q`.
 
 - **Pendiente en dispositivo**: instalar v9 y comprobar que La oferta y El Chapulín muestran `1. nombre` (sin duplicado) y que `loadEpisodes ... en Xms` baja respecto a antes. La reproducción no se toca.
+
+## PelismasterProvider — sinopsis sin texto promocional (13 Dic 2026 v10)
+
+**Síntoma del usuario**: en el detalle (`load`) la descripción empezaba con `Ver <título> online gratis ... en español latino, castellano y subtitulado en HD.` y recién después aparecía la sinopsis real.
+
+**Verificado en vivo**: el `og:description` del sitio trae ese prefijo:
+- Película: `Ver Lucas y el espíritu de la Navidad (2006) online gratis: película completa en español latino, castellano y subtitulada en HD. El pato codicioso odia la Navidad.`
+- Serie: `Ver El Show de los Looney Tunes online gratis en español latino, castellano y subtitulado en HD: serie con todas sus temporadas y capítulos completos. Los entretenidos episodios.`
+
+**Fix v10**: nuevo `cleanPlot()` con `PROMO_RE = (?i)^\s*(?:ver|puedes ver|disfruta|mira)\s+.*?\bonline\s+gratis\b.*?\.\s*`, aplicado al `plot` en `load()`. Resultado verificado: `El pato codicioso odia la Navidad.` / `Los entretenidos episodios.` Si el regex no matchea, se conserva el texto original (fail-open).
+
+**Estado**: versiones a **10** (`PelismasterProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :PelismasterProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar v10 y abrir una película/serie: la sinopsis debe arrancar directamente con la trama, sin el texto "Ver … online gratis…". Huella `BUILD v10 cargado - sinopsis sin promo`.
+- **Nota**: el diff actual de `plugins.json` también muestra `tvTypes` con `Cartoon` añadido; ese cambio no fue de esta edición (se conservó tal cual).

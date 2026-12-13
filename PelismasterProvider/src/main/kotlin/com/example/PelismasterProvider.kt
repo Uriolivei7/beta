@@ -32,7 +32,7 @@ class PelismasterProvider : MainAPI() {
     override val hasMainPage = true
     override val hasChromecastSupport = true
     override val hasDownloadSupport = false
-    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Cartoon, TvType.AsianDrama)
 
     override val mainPage = mainPageOf(
         "$mainUrl/series" to "Series",
@@ -62,6 +62,15 @@ class PelismasterProvider : MainAPI() {
         }
         if (t.startsWith("Ver ")) t = t.substring(4).trim()
         return t.trim()
+    }
+    
+    private val PROMO_RE = Regex(
+        """(?i)^\s*(?:ver|puedes ver|disfruta|mira)\s+.*?\bonline\s+gratis\b.*?\.\s*"""
+    )
+
+    private fun cleanPlot(raw: String?): String? {
+        val s = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return PROMO_RE.replace(s, "").trim().takeIf { it.isNotBlank() }
     }
 
     private fun parseCards(doc: Document): List<SearchResponse> =
@@ -127,7 +136,7 @@ class PelismasterProvider : MainAPI() {
                     ?: doc.selectFirst("h1")?.text()
             )
             val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")
-            val plot = doc.selectFirst("meta[property=og:description]")?.attr("content")
+            val plot = cleanPlot(doc.selectFirst("meta[property=og:description]")?.attr("content"))
             val year = doc.selectFirst("p.meta a[href*='/year/']")?.text()?.trim()?.toIntOrNull()
 
             if (u.contains("/episode/")) {
