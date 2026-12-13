@@ -5381,3 +5381,63 @@ Huella `BUILD v6 cargado - validacion adulta en busqueda`. Versión 5 → **6** 
 
 - **Pendiente en dispositivo**: compilar/subir cs3, instalar v2 y repetir Doctor Who S6E8. Esperado: `BUILD v2 cargado`, `servidor no verificado (HTTP 502), se emite igual` ×3, `link: Servidor X [...] (hls, Unknown)` y `loadLinks -> true links`. Si el reproductor vuelve a dar error, el 502 ya no es transitorio sino caída del upstream y no hay fix desde el plugin.
 - **Regla para el repo**: un probe de calidad no debe decidir si un enlace se ofrece; ante respuestas 5xx/timeout del CDN es mejor emitir con calidad Unknown y dejar que el reproductor lo intente con sus headers. Los 502/503 de Cloudflare suelen ser del origen (`Bad gateway`), no bloqueos al cliente.
+
+## PelismasterProvider — revertir fail-open: el 502 SÍ es un enlace muerto (12 Dic 2026 v3)
+
+**Reporte del usuario tras v2**: "ya no me reproduce lo que antes me reproducía", con `playerError ... InvalidResponseCodeException: Response code: 502` (`CronetDataSource`) para los 3 enlaces de Doctor Who S6E8 y para los de Hermanos de Sangre S1E5.
+
+**Corrección del diagnóstico de v2**: el probe fail-closed de v1 era correcto. Con v2 (fail-open) se emitían todos los servidores aunque dieran 502; la lista se llenaba de enlaces muertos y el usuario elegía uno → error 2004. Antes v1 solo emitía los que respondían 200 con `#EXTM3U`, por eso sí reproducía.
+
+**Evidencia nueva (PC, con el token completo del log del usuario)**:
+| Variante de `/video?...` | Resultado |
+|---|---|
+| `&noiframe=1` (la que usa el plugin) | 502, 6480 B, `server: cloudflare`, `moviemaster.lat \| 502: Bad gateway` |
+| sin `noiframe` | 502 |
+| `&noiframe=0` | 502 |
+| `&noiframe=1&dl=1` | 502 |
+| con cookies de la página del episodio | 502 |
+| con Referer del episodio | 502 |
+Y en el dispositivo ExoPlayer recibe el mismo 502. No es un parámetro ni un header: es el **origen** del API el que está caído para esos episodios. Si la web reproduce, es en otro momento/red; desde la app el mismo enlace da 502.
+
+**Fix v3**:
+1. `detectQuality()` vuelve a ser nullable y **fail-closed**: reintenta 2 veces (1,2 s) con `referer` + `Accept: */*`, devuelve `null` si no hay 200 + `#EXTM3U`.
+2. `loadLinks` omite los servidores con `q == null` (`?: run { discarded++; continue }`) — comportamiento de v1 que sí funcionaba.
+3. Si no se emitió nada y hubo descartes: log `ningún servidor verificó (HTTP 502/503 del upstream), sin enlaces`.
+4. Huella `BUILD v3 cargado - probe fail-closed restaurado`.
+
+**Estado**: versiones a **3** (`PelismasterProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :PelismasterProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar v3 y repetir los episodios que antes reproducían (Gumball, Hermanos de Sangre EP1). Deben volver a emitir solo los links verificados con su calidad real (P720/P1080) y reproducir. Doctor Who S6E8 seguirá sin enlaces mientras el upstream devuelva 502: es correcto, no hay fix de parser ni de headers.
+- **Regla para el repo**: antes de convertir un probe en fail-open, comprobar el mismo enlace en el reproductor. Un 502 en `detectQuality` que se repite en `CronetDataSource` es un enlace muerto, no un falso negativo del probe.
+
+## PelismasterProvider — causa raíz real: el reproductor web usa `&r=1` (12 Dic 2026 v4)
+
+**Reporte del usuario**: "en la web sí me reproduce el servidor 3 de Hermanos de Sangre, y en Doctor Who ese episodio me reproduce en la opción 1 latino". Eso descartó que el upstream esté caído: hay un flujo que el plugin no estaba usando.
+
+**Cómo lo encontré**: descargué `api-player.js` del tema "money-player" de pelismaster.com y vi que el reproductor web **no reproduce el campo `video`** de `/servers`:
+```js
+video: cfg.papi + '/video?' + ref.qs + '&noiframe=1&embed=' + s.id
+...
+fetch(s.video + '&r=1', { credentials: 'omit' })
+  .then(r => r.json()).then(d => { if (!d || !d.url || d.type === 'iframe') throw 0; pon(d.url, d.type || s.type); })
+```
+El plugin v1-v3 emitía `video` directamente como M3U8 → 502. Con `&r=1` el endpoint devuelve **200 JSON**.
+
+**Verificado en vivo** (token real del log de Doctor Who S6E8):
+| URL | Resultado |
+|---|---|
+| `/video?...&noiframe=1` (plugin v1-v3) | **502**, HTML `moviemaster.lat \| 502: Bad gateway` |
+| `/video?...&noiframe=1&r=1` | **200**, JSON `{"type":"hls","url":"https://px1.moviemaster.lat/n/....m3u8"}` |
+| master `px1.moviemaster.lat/n/...m3u8` | **200**, `#EXTM3U`, 1 variante 640x360 (por eso el usuario dice que la opción latino es "rápida") |
+El master responde 200 con y sin Referer; los servidores `&r=1` también.
+
+**Fix v4 (`PelismasterProvider.kt`)**:
+1. Nueva `resolveServer(s, referer)`: pide `video + '&r=1'`, parsea el JSON, descarta `iframe`/url vacía, decide `M3U8` si `type=="hls"` o la URL contiene `.m3u8` (si no, `VIDEO`), y mide la calidad sobre la URL **resuelta** del CDN.
+2. `loadLinks` usa `ordered.amap { resolveServer(it, data) }` (12 candidatos en paralelo) y emite `PmResolvedServer.url` con su tipo y calidad. Ya no emite nunca la URL `/video` cruda.
+3. `detectQuality` se mantiene fail-closed pero su `null` ya no descarta: la URL está verificada por el `&r=1`, así que cae a `Qualities.Unknown`.
+4. Huella `BUILD v4 cargado - resolve &r=1`.
+
+**Estado**: versiones a **4** (`PelismasterProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :PelismasterProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: compilar/subir cs3, instalar v4 y probar Doctor Who S6E8 y Hermanos de Sangre S1E5. Esperado: `BUILD v4 cargado`, `link: Servidor X [LAT] (M3U8, P360/P720)` y reproducción. El log ya no debe mostrar `servidor caido (502)`.
+- **Regla para el repo**: cuando el sitio usa un player JS propio, inspeccionar el JS antes de asumir que el campo `video` del API es la URL final. Aquí el sufijo `&r=1` era obligatorio y no aparecía en el código del plugin.

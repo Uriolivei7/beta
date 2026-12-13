@@ -10,6 +10,12 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import org.jsoup.nodes.Document
 
+data class PmResolvedServer(
+    val url: String,
+    val type: ExtractorLinkType,
+    val quality: Qualities
+)
+
 class PelismasterProvider : MainAPI() {
 
     companion object {
@@ -249,33 +255,29 @@ class PelismasterProvider : MainAPI() {
                     compareBy<JSONObject> { langPriority(it.optString("lang", "")) }
                         .thenBy { if (it.optString("mode", "").equals("directo", true)) 0 else 1 }
                 )
-                .take(MAX_SERVERS * 2)
-            val qualities = ordered.amap { s -> detectQuality(s.optString("video", ""), data) }
+                .take(MAX_SERVERS)
+            val resolvedList = ordered.amap { resolveServer(it, data) }
             var found = false
             var emitted = 0
+            var discarded = 0
             for ((i, s) in ordered.withIndex()) {
                 if (emitted >= MAX_SERVERS) break
-                val video = s.optString("video", "")
-                if (video.isBlank()) continue
-                val q = qualities.getOrNull(i) ?: Qualities.Unknown
+                val r = resolvedList.getOrNull(i) ?: run { discarded++; continue }
                 val label = s.optString("name", "Servidor").takeIf { it.isNotBlank() } ?: "Servidor"
                 val lang = s.optString("lang", "").takeIf { it.isNotBlank() }
-                val type = s.optString("type", "hls")
-                val extType = if (type.equals("mp4", true) || video.contains(".mp4")) {
-                    ExtractorLinkType.VIDEO
-                } else {
-                    ExtractorLinkType.M3U8
-                }
                 val name = if (lang != null) "$label [$lang]" else label
-                Log.d(TAG, "link: $name ($type, ${q.name})")
+                Log.d(TAG, "link: $name (${r.type}, ${r.quality.name})")
                 callback(
-                    newExtractorLink(name, name, video, extType) {
-                        this.quality = q.value
+                    newExtractorLink(name, name, r.url, r.type) {
+                        this.quality = r.quality.value
                         this.referer = data
                     }
                 )
                 found = true
                 emitted++
+            }
+            if (!found && discarded > 0) {
+                Log.w(TAG, "ningún servidor verificó (HTTP 502/503 del upstream), sin enlaces")
             }
             Log.d(TAG, "loadLinks -> $found links")
             found
@@ -362,9 +364,46 @@ class PelismasterProvider : MainAPI() {
         lang.equals("SUB", true) || lang.contains("Subtitul", true) -> 2
         else -> 3
     }
+
+    private suspend fun resolveServer(s: JSONObject, referer: String): PmResolvedServer? {
+        val raw = s.optString("video", "")
+        if (raw.isBlank()) return null
+        val rUrl = if (raw.contains("r=")) raw else "$raw&r=1"
+        return try {
+            val resp = app.get(
+                rUrl,
+                referer = referer,
+                headers = mapOf("Accept" to "application/json"),
+                timeout = 20L
+            )
+            if (resp.code != 200) {
+                Log.w(TAG, "resolve HTTP ${resp.code}, se omite servidor")
+                return null
+            }
+            val j = try {
+                JSONObject(resp.text)
+            } catch (_: Exception) {
+                Log.w(TAG, "resolve sin JSON: ${resp.text.take(80)}")
+                return null
+            }
+            val url = j.optString("url", "")
+            if (url.isBlank() || j.optString("type", "").equals("iframe", true)) return null
+            val type = if (j.optString("type", "").equals("hls", true) || url.contains(".m3u8")) {
+                ExtractorLinkType.M3U8
+            } else {
+                ExtractorLinkType.VIDEO
+            }
+            PmResolvedServer(url, type, detectQuality(url, referer) ?: Qualities.Unknown)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "resolve fallo (${e.javaClass.simpleName}), se omite servidor")
+            null
+        }
+    }
     
-    private suspend fun detectQuality(videoUrl: String, referer: String): Qualities {
-        if (videoUrl.isBlank()) return Qualities.Unknown
+    private suspend fun detectQuality(videoUrl: String, referer: String): Qualities? {
+        if (videoUrl.isBlank()) return null
         for (attempt in 0..1) {
             if (attempt > 0) kotlinx.coroutines.delay(1200L)
             try {
@@ -376,7 +415,7 @@ class PelismasterProvider : MainAPI() {
                 )
                 val body = resp.text
                 if (resp.code != 200 || !body.contains("#EXTM3U")) {
-                    Log.w(TAG, "servidor no verificado (HTTP ${resp.code}), se emite igual: ${videoUrl.take(70)}")
+                    Log.w(TAG, "servidor caido (${resp.code}), se omite: ${videoUrl.take(70)}")
                     continue
                 }
                 val res = Regex("RESOLUTION=(\\d+)x(\\d+)").findAll(body)
@@ -395,9 +434,9 @@ class PelismasterProvider : MainAPI() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "probe fallo (${e.javaClass.simpleName}), se emite igual")
+                Log.w(TAG, "probe fallo (${e.javaClass.simpleName}), se omite")
             }
         }
-        return Qualities.Unknown
+        return null
     }
 }
