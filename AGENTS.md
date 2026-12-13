@@ -5461,3 +5461,20 @@ El master responde 200 con y sin Referer; los servidores `&r=1` también.
 
 - **Pendiente en dispositivo**: instalar v5 y probar Hermanos de Sangre S1E5. Esperado: `resolve HTTP 502 (intento 1/3)` → algún intento con `link: Servidor 3 [SUB] (M3U8, P...)` apuntando a `px1.moviemaster.lat/n/...`, y reproducción. Las URLs `/s/` con anuncios deben salir con `playlist de anuncios, se omite`. Doctor Who debe seguir igual. Barbie seguirá sin enlaces mientras el sitio no genere servidores (correcto).
 - **Regla para el repo**: un 502 en el resolve de un player propio puede ser intermitente: dar 3 reintentos antes de descartar. Y una playlist 200 con segmentos `tiktokcdn .image` es publicidad, no video, aunque `detectQuality` vea `RESOLUTION=1280x720`.
+
+## PelismasterProvider — "Buscando más servidores…": rondas de /servers (12 Dic 2026 v6)
+
+**Síntoma (log v5, Looney Tunes S1E7)**: `servers -> 5 ([LAT])` y las 15 resoluciones (`&r=1`, 3 intentos × 5 servidores) dan `playlist de anuncios` o `HTTP 502` → `ningún servidor verificó, sin enlaces`. En la web sí salen varias opciones. En cambio Hermanos de Sangre S1E5, en otra visita, devolvió `servers -> 8` y sí emitió links `px1.../n/` (Servidor 1/7 LAT, 2 ESP, 3/8 SUB).
+
+**Causa**: el player web de pelismaster muestra `"Buscando más servidores…"` (`completando` en `api-player.js`) y va añadiendo entradas al `/servers` con el tiempo. El plugin pedía la lista **una sola vez** (2 intentos solo si venía vacía) y se quedaba con las primeras variantes, que son las de anuncios (`api-encrypted.../s/`). Con más entradas aparecen las reales (`px1.moviemaster.lat/n/`).
+
+**Fix v6 (`PelismasterProvider.kt`)**:
+1. `loadLinks` ahora hace hasta **3 rondas**: en cada una pide `/servers` (con pass renovado desde la 2ª), acumula entradas nuevas en un `LinkedHashMap` deduplicado por `id`/`k`, vuelve a resolver con `resolveServer` y rompe en cuanto aparece **al menos un** enlace reproducible. Entre rondas espera 2,5 s.
+2. Log por ronda: `servers ronda N: X (+Y nuevos), reproducibles=Z` o `ninguno reproducible, reintentando`.
+3. `fetchPass` y `fetchServers` reciben `timeout` acotado (15 s y 20 s) para que 3 rondas no superen el límite de 120 s de CS3.
+4. Huella `BUILD v6 cargado - rondas de servidores`.
+
+**Estado**: versiones a **6** (`PelismasterProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :PelismasterProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar v6 y repetir Looney Tunes S1E7. Esperado: `servers ronda 1: 5 (+5 nuevos), reproducibles=0` → `servers ronda 2: 7 (+2 nuevos), reproducibles=2` → `link: ... (M3U8, P...)` hacia `px1.moviemaster.lat/n/...` y reproducción. Hermanos y Doctor Who deben seguir igual.
+- **Regla para el repo**: si el player web dice "Buscando más servidores…", una sola petición del endpoint no basta: reintentar acumulando entradas hasta obtener una reproducible.

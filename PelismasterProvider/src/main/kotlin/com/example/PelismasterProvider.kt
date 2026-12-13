@@ -233,31 +233,41 @@ class PelismasterProvider : MainAPI() {
                 Log.e(TAG, "No se pudo armar la consulta del player: $src")
                 return false
             }
-
-            var servers: List<JSONObject>? = null
+            
+            val allServers = LinkedHashMap<String, JSONObject>()
             var pass = ""
-            for (attempt in 0..1) {
-                pass = fetchPass(passUrl, data, attempt > 0)
+            var ordered: List<JSONObject> = emptyList()
+            var resolvedList: List<PmResolvedServer?> = emptyList()
+            for (round in 0..2) {
+                pass = fetchPass(passUrl, data, round > 0)
                 if (pass.isBlank()) continue
                 val res = fetchServers(qs, pass, data)
-                if (res.second.isNotEmpty()) {
-                    servers = res.second
+                var added = 0
+                for (s in res.second) {
+                    val key = s.optString("id").ifBlank { s.optString("k") }
+                    if (key.isNotBlank() && !allServers.containsKey(key)) {
+                        allServers[key] = s
+                        added++
+                    }
+                }
+                if (allServers.isEmpty()) {
+                    Log.e(TAG, "El API no devolvio servidores (el sitio no los generó para este título)")
+                    return false
+                }
+                ordered = allServers.values
+                    .sortedWith(
+                        compareBy<JSONObject> { langPriority(it.optString("lang", "")) }
+                            .thenBy { if (it.optString("mode", "").equals("directo", true)) 0 else 1 }
+                    )
+                    .take(MAX_SERVERS)
+                resolvedList = ordered.amap { resolveServer(it, data) }
+                if (resolvedList.any { it != null }) {
+                    Log.d(TAG, "servers ronda ${round + 1}: ${allServers.size} (+$added nuevos), reproducibles=${resolvedList.count { it != null }}")
                     break
                 }
-                Log.w(TAG, "servers no disponibles (HTTP ${res.first}), reintentando con pass renovado")
+                Log.w(TAG, "servers ronda ${round + 1}: ${allServers.size} (+$added nuevos), ninguno reproducible, reintentando")
+                if (round < 2) kotlinx.coroutines.delay(2500L)
             }
-            if (servers.isNullOrEmpty()) {
-                Log.e(TAG, "El API no devolvio servidores (el sitio no los generó para este título)")
-                return false
-            }
-
-            val ordered = servers
-                .sortedWith(
-                    compareBy<JSONObject> { langPriority(it.optString("lang", "")) }
-                        .thenBy { if (it.optString("mode", "").equals("directo", true)) 0 else 1 }
-                )
-                .take(MAX_SERVERS)
-            val resolvedList = ordered.amap { resolveServer(it, data) }
             var found = false
             var emitted = 0
             var discarded = 0
@@ -318,7 +328,8 @@ class PelismasterProvider : MainAPI() {
                 headers = mapOf(
                     "X-Requested-With" to "XMLHttpRequest",
                     "Accept" to "application/json",
-                )
+                ),
+                timeout = 15L
             ).text
             JSONObject(body).optString("pass", "")
         } catch (e: Exception) {
@@ -330,7 +341,7 @@ class PelismasterProvider : MainAPI() {
     private suspend fun fetchServers(qs: String, pass: String, referer: String): Pair<Int, List<JSONObject>> {
         val url = "$PLAYER_API/servers?$qs" + if (pass.isNotBlank()) "&pass=$pass" else ""
         return try {
-            val resp = app.get(url, referer = referer, headers = mapOf("Accept" to "application/json"))
+            val resp = app.get(url, referer = referer, headers = mapOf("Accept" to "application/json"), timeout = 20L)
             val body = resp.text
             if (resp.code != 200) {
                 Log.w(TAG, "servers -> HTTP ${resp.code}: ${body.take(120)}")
@@ -415,7 +426,7 @@ class PelismasterProvider : MainAPI() {
         }
         return null
     }
-    
+
     private suspend fun isAdOnlyPlaylist(body: String, masterUrl: String, referer: String): Boolean {
         fun hasAdSegments(text: String): Boolean =
             text.lines()
