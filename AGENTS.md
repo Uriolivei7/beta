@@ -5441,3 +5441,23 @@ El master responde 200 con y sin Referer; los servidores `&r=1` también.
 
 - **Pendiente en dispositivo**: compilar/subir cs3, instalar v4 y probar Doctor Who S6E8 y Hermanos de Sangre S1E5. Esperado: `BUILD v4 cargado`, `link: Servidor X [LAT] (M3U8, P360/P720)` y reproducción. El log ya no debe mostrar `servidor caido (502)`.
 - **Regla para el repo**: cuando el sitio usa un player JS propio, inspeccionar el JS antes de asumir que el campo `video` del API es la URL final. Aquí el sufijo `&r=1` era obligatorio y no aparecía en el código del plugin.
+
+## PelismasterProvider — v4 verificado + reintentos y filtro de anuncios (12 Dic 2026 v5)
+
+**v4 ✅ verificado en dispositivo**: Doctor Who S6E8 emite `Servidor 2 [LAT] (M3U8, P360)`, `Servidor 1 [ESP] (M3U8, P360)` y `Servidor 3 [SUB] (M3U8, P480)` apuntando a `px1.moviemaster.lat/n/...m3u8`. El usuario confirma que reproduce. La causa raíz (`&r=1`) quedó confirmada.
+
+**Dos problemas nuevos del log v4**:
+1. **Hermanos de Sangre S1E5**: 5 de 7 servidores dan `resolve HTTP 502` en `&r=1` (intermitente, igual que antes) y se descartan; los 2 que se emiten (`Servidor 5/6 [LAT]`, URL `api-encrypted.moviemaster.lat/s/....m3u8`, P720) se quedan cargando sin iniciar. El usuario dice que en la web reproduce el **servidor 3**, que justo fue descartado por el 502.
+   - Verificado desde PC con una URL `/s/` del log: master 200 con `#EXT-X-STREAM-INF 1280x720`, pero la variante es una playlist de **anuncios**: todos los segmentos son `https://p19-ad-site-sign-sg.tiktokcdn.com/...image` y devuelven **70 bytes** (no TS). Es el mismo patrón que el hls4 de Doramasflix: el player web pasa por VAST antes de obtener el video; HTTP plano solo ve anuncios.
+2. **Barbie en Un cuento de Navidad**: `/servers` devuelve 200 con `{"meta":...,"pendiente":false,"servers":[]}`. El sitio no generó servidores para ese título; el provider reintentaba con pass renovado pero no había nada que obtener. No es bug del plugin.
+
+**Fix v5 (`PelismasterProvider.kt`)**:
+1. `resolveServer()` reintenta `&r=1` hasta **3 veces** (0/700/1400 ms) ante 502/503/JSON inválido/URL vacía/iframe/playlist no reproducible. El servidor 3 de Hermanos tiene 3 oportunidades de devolver la URL `px1...` real.
+2. `isAdOnlyPlaylist()` detecta listas de anuncios: si los segmentos del master o de su primera variante contienen `tiktokcdn`/`.image`/`.jpg`/`.png`, devuelve `true` y `detectQuality` devuelve `null` → `resolveServer` descarta y prueba otra variante/intento. Las URLs `/s/` con anuncios desaparecen de la lista.
+3. Log de `/servers` sin lista añade `pendiente=<bool>` y el mensaje final dice "el sitio no los generó para este título".
+4. Huella `BUILD v5 cargado - reintentos y filtro de anuncios`.
+
+**Estado**: versiones a **5** (`PelismasterProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :PelismasterProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar v5 y probar Hermanos de Sangre S1E5. Esperado: `resolve HTTP 502 (intento 1/3)` → algún intento con `link: Servidor 3 [SUB] (M3U8, P...)` apuntando a `px1.moviemaster.lat/n/...`, y reproducción. Las URLs `/s/` con anuncios deben salir con `playlist de anuncios, se omite`. Doctor Who debe seguir igual. Barbie seguirá sin enlaces mientras el sitio no genere servidores (correcto).
+- **Regla para el repo**: un 502 en el resolve de un player propio puede ser intermitente: dar 3 reintentos antes de descartar. Y una playlist 200 con segmentos `tiktokcdn .image` es publicidad, no video, aunque `detectQuality` vea `RESOLUTION=1280x720`.

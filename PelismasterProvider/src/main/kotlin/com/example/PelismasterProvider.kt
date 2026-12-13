@@ -9,6 +9,7 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import org.jsoup.nodes.Document
+import java.net.URI
 
 data class PmResolvedServer(
     val url: String,
@@ -246,7 +247,7 @@ class PelismasterProvider : MainAPI() {
                 Log.w(TAG, "servers no disponibles (HTTP ${res.first}), reintentando con pass renovado")
             }
             if (servers.isNullOrEmpty()) {
-                Log.e(TAG, "El API no devolvio servidores")
+                Log.e(TAG, "El API no devolvio servidores (el sitio no los generó para este título)")
                 return false
             }
 
@@ -341,7 +342,12 @@ class PelismasterProvider : MainAPI() {
                 null
             }
             if (arr == null || arr.length() == 0) {
-                Log.w(TAG, "servers -> sin lista: ${body.take(120)}")
+                val pendiente = try {
+                    JSONObject(body).optBoolean("pendiente", false)
+                } catch (_: Exception) {
+                    false
+                }
+                Log.w(TAG, "servers -> sin lista (pendiente=$pendiente): ${body.take(120)}")
                 resp.code to emptyList()
             } else {
                 val list = ArrayList<JSONObject>()
@@ -369,39 +375,81 @@ class PelismasterProvider : MainAPI() {
         val raw = s.optString("video", "")
         if (raw.isBlank()) return null
         val rUrl = if (raw.contains("r=")) raw else "$raw&r=1"
-        return try {
-            val resp = app.get(
-                rUrl,
-                referer = referer,
-                headers = mapOf("Accept" to "application/json"),
-                timeout = 20L
-            )
-            if (resp.code != 200) {
-                Log.w(TAG, "resolve HTTP ${resp.code}, se omite servidor")
-                return null
+        for (attempt in 0..2) {
+            if (attempt > 0) kotlinx.coroutines.delay(attempt * 700L)
+            try {
+                val resp = app.get(
+                    rUrl,
+                    referer = referer,
+                    headers = mapOf("Accept" to "application/json"),
+                    timeout = 20L
+                )
+                if (resp.code != 200) {
+                    Log.w(TAG, "resolve HTTP ${resp.code} (intento ${attempt + 1}/3)")
+                    continue
+                }
+                val j = try {
+                    JSONObject(resp.text)
+                } catch (_: Exception) {
+                    Log.w(TAG, "resolve sin JSON: ${resp.text.take(80)}")
+                    continue
+                }
+                val url = j.optString("url", "")
+                if (url.isBlank() || j.optString("type", "").equals("iframe", true)) continue
+                val type = if (j.optString("type", "").equals("hls", true) || url.contains(".m3u8")) {
+                    ExtractorLinkType.M3U8
+                } else {
+                    ExtractorLinkType.VIDEO
+                }
+                val q = detectQuality(url, referer)
+                    ?: run {
+                        Log.w(TAG, "resolve descartado (sin video reproducible), intento ${attempt + 1}/3")
+                        continue
+                    }
+                return PmResolvedServer(url, type, q)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "resolve fallo (${e.javaClass.simpleName}), intento ${attempt + 1}/3")
             }
-            val j = try {
-                JSONObject(resp.text)
-            } catch (_: Exception) {
-                Log.w(TAG, "resolve sin JSON: ${resp.text.take(80)}")
-                return null
-            }
-            val url = j.optString("url", "")
-            if (url.isBlank() || j.optString("type", "").equals("iframe", true)) return null
-            val type = if (j.optString("type", "").equals("hls", true) || url.contains(".m3u8")) {
-                ExtractorLinkType.M3U8
-            } else {
-                ExtractorLinkType.VIDEO
-            }
-            PmResolvedServer(url, type, detectQuality(url, referer) ?: Qualities.Unknown)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "resolve fallo (${e.javaClass.simpleName}), se omite servidor")
-            null
         }
+        return null
     }
     
+    private suspend fun isAdOnlyPlaylist(body: String, masterUrl: String, referer: String): Boolean {
+        fun hasAdSegments(text: String): Boolean =
+            text.lines()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .any {
+                    it.contains("tiktokcdn", true) || it.contains(".image", true) ||
+                        it.contains(".jpg", true) || it.contains(".png", true)
+                }
+
+        if (hasAdSegments(body)) return true
+        if (!body.contains("#EXT-X-STREAM-INF")) return false
+        val ref = body.lines().map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return false
+        val variantUrl = try {
+            URI(masterUrl).resolve(ref).toString()
+        } catch (_: Exception) {
+            ref
+        }
+        return try {
+            val r = app.get(
+                variantUrl,
+                referer = referer,
+                headers = mapOf("Accept" to "*/*"),
+                timeout = 15L
+            )
+            r.code == 200 && hasAdSegments(r.text)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private suspend fun detectQuality(videoUrl: String, referer: String): Qualities? {
         if (videoUrl.isBlank()) return null
         for (attempt in 0..1) {
@@ -417,6 +465,10 @@ class PelismasterProvider : MainAPI() {
                 if (resp.code != 200 || !body.contains("#EXTM3U")) {
                     Log.w(TAG, "servidor caido (${resp.code}), se omite: ${videoUrl.take(70)}")
                     continue
+                }
+                if (isAdOnlyPlaylist(body, videoUrl, referer)) {
+                    Log.w(TAG, "playlist de anuncios, se omite: ${videoUrl.take(70)}")
+                    return null
                 }
                 val res = Regex("RESOLUTION=(\\d+)x(\\d+)").findAll(body)
                     .map { it.groupValues[2].toIntOrNull() ?: 0 }
