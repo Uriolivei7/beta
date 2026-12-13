@@ -5502,3 +5502,21 @@ Se conservan las 3 rondas de `/servers`, los 3 reintentos y el filtro de anuncio
 
 - **Pendiente en dispositivo**: instalar v7 y repetir Looney Tunes S1E7. Esperado: `resolve &r=1 sin video real (anuncios)` → `resolve directo OK` → `link: Servidor N [LAT] (M3U8, P...)` y reproducción. Doctor Who y Barbie deben seguir igual.
 - **Regla para el repo**: un mismo endpoint puede tener dos formatos de respuesta según un parámetro (`&r=1` JSON vs directo playlist). No asumir que un fix que funciona en un título aplica a todos: probar ambas vías y validar el contenido antes de emitir.
+
+## PelismasterProvider — 429 por exceso de peticiones + anuncios vistos por OkHttp (13 Dic 2026 v8)
+
+**Log v7 del usuario**: Barbie ✅, La Ley y el Orden ✅, Chapulín ✅ (links `px1.../n/`). Looney Tunes S1E7 ❌: `&r=1` dio `/s/` con anuncios; el fallback directo con OkHttp también los vio y descartó; desde la ronda 2 el API empezó a devolver **HTTP 429 `{"error":"demasiadas peticiones"}`** y ya no se pudo ni pedir `/servers`.
+
+**Diagnóstico**:
+1. v7 hacía hasta 3 rondas × 3 intentos × 2 vías × N servidores ≈ 70+ peticiones por episodio → el API aplica rate limit (429). Eso empeora el resultado y puede afectar a otros episodios durante el cooldown.
+2. `isAdOnlyPlaylist()` corre sobre **OkHttp**, pero el reproductor de CloudStream usa **CronetDataSource** (mismo stack que el navegador de la web). Igual que en LuLu/tnmr y Doramasflix: lo que OkHttp ve como anuncios puede ser video real para Cronet. Filtrarlo en el plugin era un falso negativo.
+
+**Fix v8 (`PelismasterProvider.kt`)**:
+1. `detectQuality(..., allowAds: Boolean)` — cuando `allowAds=true` y la playlist parece de anuncios, devuelve `Qualities.Unknown` y loguea `playlist de anuncios, se emite para Cronet` en vez de `null`. `resolveServer` llama a las dos vías con `allowAds=true`; los 502/429 siguen descartándose (son errores reales).
+2. Reducido a **2 rondas** (delay 3 s) y **2 intentos** por vía → ~1/3 de las peticiones de v7. Logs `/2`.
+3. Huella `BUILD v8 cargado - ads a Cronet, menos peticiones`.
+
+**Estado**: versiones a **8** (`PelismasterProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :PelismasterProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar v8 y repetir Looney Tunes S1E7 **tras unos minutos** (para que pase el 429 de la prueba anterior). Esperado: `playlist de anuncios, se emite para Cronet`, `link: Servidor N [LAT] (M3U8, Unknown)` y reproducción. Si reproduce, caso cerrado; si el link se queda cargando, es el CDN sirviendo anuncios a esa sesión y no hay fix desde el plugin. Los títulos que ya funcionaban deben seguir igual y sin 429.
+- **Regla para el repo**: no usar el veredicto de OkHttp para descartar un enlace que el reproductor abre con Cronet; y no multiplicar rondas×intentos×servidores sin control, porque el API responde 429.

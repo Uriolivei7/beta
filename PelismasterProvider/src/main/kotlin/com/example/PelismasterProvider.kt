@@ -238,7 +238,7 @@ class PelismasterProvider : MainAPI() {
             var pass = ""
             var ordered: List<JSONObject> = emptyList()
             var resolvedList: List<PmResolvedServer?> = emptyList()
-            for (round in 0..2) {
+            for (round in 0..1) {
                 pass = fetchPass(passUrl, data, round > 0)
                 if (pass.isBlank()) continue
                 val res = fetchServers(qs, pass, data)
@@ -266,7 +266,7 @@ class PelismasterProvider : MainAPI() {
                     break
                 }
                 Log.w(TAG, "servers ronda ${round + 1}: ${allServers.size} (+$added nuevos), ninguno reproducible, reintentando")
-                if (round < 2) kotlinx.coroutines.delay(2500L)
+                if (round < 1) kotlinx.coroutines.delay(3000L)
             }
             var found = false
             var emitted = 0
@@ -386,7 +386,7 @@ class PelismasterProvider : MainAPI() {
         val raw = s.optString("video", "")
         if (raw.isBlank()) return null
         val rUrl = if (raw.contains("r=")) raw else "$raw&r=1"
-        for (attempt in 0..2) {
+        for (attempt in 0..1) {
             if (attempt > 0) kotlinx.coroutines.delay(attempt * 700L)
 
             try {
@@ -397,7 +397,7 @@ class PelismasterProvider : MainAPI() {
                     timeout = 20L
                 )
                 if (resp.code != 200) {
-                    Log.w(TAG, "resolve HTTP ${resp.code} (intento ${attempt + 1}/3)")
+                    Log.w(TAG, "resolve HTTP ${resp.code} (intento ${attempt + 1}/2)")
                 } else {
                     val j = try {
                         JSONObject(resp.text)
@@ -406,7 +406,7 @@ class PelismasterProvider : MainAPI() {
                     }
                     val url = j?.optString("url", "").orEmpty()
                     if (url.isNotBlank() && !j?.optString("type", "").equals("iframe", true)) {
-                        val q = detectQuality(url, referer)
+                        val q = detectQuality(url, referer, true)
                         if (q != null) {
                             val type = if (j?.optString("type", "").equals("hls", true) || url.contains(".m3u8")) {
                                 ExtractorLinkType.M3U8
@@ -415,15 +415,15 @@ class PelismasterProvider : MainAPI() {
                             }
                             return PmResolvedServer(url, type, q)
                         }
-                        Log.w(TAG, "resolve &r=1 sin video real (anuncios), intento ${attempt + 1}/3")
+                        Log.w(TAG, "resolve &r=1 sin video real (anuncios), intento ${attempt + 1}/2")
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "resolve fallo (${e.javaClass.simpleName}), intento ${attempt + 1}/3")
+                Log.w(TAG, "resolve fallo (${e.javaClass.simpleName}), intento ${attempt + 1}/2")
             }
-            
+
             for (candidate in listOf(raw, "$raw&r=2")) {
                 try {
                     val resp = app.get(
@@ -433,7 +433,7 @@ class PelismasterProvider : MainAPI() {
                         timeout = 20L
                     )
                     if (resp.code == 200 && resp.text.contains("#EXTM3U")) {
-                        val q = detectQuality(candidate, referer)
+                        val q = detectQuality(candidate, referer, true)
                         if (q != null) {
                             Log.d(TAG, "resolve directo OK (${candidate.substringAfter("video?").take(24)})")
                             return PmResolvedServer(candidate, ExtractorLinkType.M3U8, q)
@@ -445,7 +445,7 @@ class PelismasterProvider : MainAPI() {
                     Log.w(TAG, "resolve directo fallo (${e.javaClass.simpleName})")
                 }
             }
-            Log.w(TAG, "resolve descartado, intento ${attempt + 1}/3")
+            Log.w(TAG, "resolve descartado, intento ${attempt + 1}/2")
         }
         return null
     }
@@ -484,7 +484,7 @@ class PelismasterProvider : MainAPI() {
         }
     }
 
-    private suspend fun detectQuality(videoUrl: String, referer: String): Qualities? {
+    private suspend fun detectQuality(videoUrl: String, referer: String, allowAds: Boolean = false): Qualities? {
         if (videoUrl.isBlank()) return null
         for (attempt in 0..1) {
             if (attempt > 0) kotlinx.coroutines.delay(1200L)
@@ -501,6 +501,11 @@ class PelismasterProvider : MainAPI() {
                     continue
                 }
                 if (isAdOnlyPlaylist(body, videoUrl, referer)) {
+                    if (allowAds) {
+                        
+                        Log.w(TAG, "playlist de anuncios, se emite para Cronet: ${videoUrl.take(70)}")
+                        return Qualities.Unknown
+                    }
                     Log.w(TAG, "playlist de anuncios, se omite: ${videoUrl.take(70)}")
                     return null
                 }
