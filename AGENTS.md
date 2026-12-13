@@ -5478,3 +5478,27 @@ El master responde 200 con y sin Referer; los servidores `&r=1` también.
 
 - **Pendiente en dispositivo**: instalar v6 y repetir Looney Tunes S1E7. Esperado: `servers ronda 1: 5 (+5 nuevos), reproducibles=0` → `servers ronda 2: 7 (+2 nuevos), reproducibles=2` → `link: ... (M3U8, P...)` hacia `px1.moviemaster.lat/n/...` y reproducción. Hermanos y Doctor Who deben seguir igual.
 - **Regla para el repo**: si el player web dice "Buscando más servidores…", una sola petición del endpoint no basta: reintentar acumulando entradas hasta obtener una reproducible.
+
+## PelismasterProvider — dos formatos de /video: `&r=1` vs directo (13 Dic 2026 v7)
+
+**Estado v6 en dispositivo**: Barbie ✅ (`servers ronda 1: 2 (+2 nuevos), reproducibles=2`, links `px1.../n/` P480). Doctor Who y Hermanos ✅ desde v4/v5. Looney Tunes S1E7 ❌: 3 rondas acumularon 9 servidores, **todos** `api-encrypted.../s/...` con anuncios → `loadLinks -> false links`.
+
+**Causa raíz final (verificado en vivo con un token fresco de Looney Tunes)**: el mismo endpoint `/video?...` responde distinto según el sufijo:
+| Sufijo | Respuesta |
+|---|---|
+| `&r=1` | JSON `{"type":"hls","url":"https://api-encrypted.../s/...m3u8"}` → playlist de **anuncios** (334 segmentos `tiktokcdn .image`, 70 B) |
+| sin sufijo | **200** `application/vnd.apple.mpegurl`, `#EXTM3U` con `#EXT-X-STREAM-INF` → video real |
+| `&r=2` / `&r=3` / `&r=0` | idem, M3U8 real |
+
+O sea: el fix v4 (`&r=1`) arregló Doctor Who/Hermanos (donde `&r=1` da `px1.../n/`) pero **rompió Looney Tunes**, donde `&r=1` solo da anuncios y el video está en la URL directa (que v1 emitía y sí funcionaba).
+
+**Fix v7 (`PelismasterProvider.kt`)**: `resolveServer()` prueba, en cada intento, **ambas vías**:
+1. `&r=1` → JSON → URL → `detectQuality` (descarta anuncios). Si da video, emite esa URL.
+2. Si no, prueba `video` tal cual y `video + '&r=2'` como playlists directas; si responden 200 con `#EXTM3U` y pasan `detectQuality`, emite esa URL como M3U8.
+Log nuevo: `resolve &r=1 sin video real (anuncios)` / `resolve directo OK (...)`.
+Se conservan las 3 rondas de `/servers`, los 3 reintentos y el filtro de anuncios.
+
+**Estado**: versiones a **7** (`PelismasterProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :PelismasterProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar v7 y repetir Looney Tunes S1E7. Esperado: `resolve &r=1 sin video real (anuncios)` → `resolve directo OK` → `link: Servidor N [LAT] (M3U8, P...)` y reproducción. Doctor Who y Barbie deben seguir igual.
+- **Regla para el repo**: un mismo endpoint puede tener dos formatos de respuesta según un parámetro (`&r=1` JSON vs directo playlist). No asumir que un fix que funciona en un título aplica a todos: probar ambas vías y validar el contenido antes de emitir.

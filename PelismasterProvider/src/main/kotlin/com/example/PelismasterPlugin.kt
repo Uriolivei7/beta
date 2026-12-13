@@ -8,7 +8,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class PelismasterPlugin : Plugin() {
     override fun load(context: Context) {
-        Log.i("PelisMaster", "BUILD v6 cargado - rondas de servidores")
+        Log.i("PelisMaster", "BUILD v7 cargado - fallback directo /video")
         registerMainAPI(PelismasterProvider())
     }
 }
