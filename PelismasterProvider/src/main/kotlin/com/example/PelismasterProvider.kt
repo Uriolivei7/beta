@@ -28,8 +28,8 @@ class PelismasterProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     override val mainPage = mainPageOf(
-        "$mainUrl/movies" to "Películas",
         "$mainUrl/series" to "Series",
+        "$mainUrl/movies" to "Películas",
         "$mainUrl/movies?sort=trending" to "Tendencias",
         "$mainUrl/series?sort=popular" to "Populares",
         "$mainUrl/movies?sort=release" to "Estrenos",
@@ -250,14 +250,14 @@ class PelismasterProvider : MainAPI() {
                         .thenBy { if (it.optString("mode", "").equals("directo", true)) 0 else 1 }
                 )
                 .take(MAX_SERVERS * 2)
-            val qualities = ordered.amap { s -> detectQuality(s.optString("video", "")) }
+            val qualities = ordered.amap { s -> detectQuality(s.optString("video", ""), data) }
             var found = false
             var emitted = 0
             for ((i, s) in ordered.withIndex()) {
                 if (emitted >= MAX_SERVERS) break
                 val video = s.optString("video", "")
                 if (video.isBlank()) continue
-                val q = qualities.getOrNull(i) ?: continue
+                val q = qualities.getOrNull(i) ?: Qualities.Unknown
                 val label = s.optString("name", "Servidor").takeIf { it.isNotBlank() } ?: "Servidor"
                 val lang = s.optString("lang", "").takeIf { it.isNotBlank() }
                 val type = s.optString("type", "hls")
@@ -362,32 +362,42 @@ class PelismasterProvider : MainAPI() {
         lang.equals("SUB", true) || lang.contains("Subtitul", true) -> 2
         else -> 3
     }
-
-    private suspend fun detectQuality(videoUrl: String): Qualities? {
-        if (videoUrl.isBlank()) return null
-        return try {
-            val resp = app.get(videoUrl, timeout = 20L)
-            val body = resp.text
-            if (resp.code != 200 || !body.contains("#EXTM3U")) {
-                Log.w(TAG, "servidor caido (${resp.code}), se omite: ${videoUrl.take(70)}")
-                return null
+    
+    private suspend fun detectQuality(videoUrl: String, referer: String): Qualities {
+        if (videoUrl.isBlank()) return Qualities.Unknown
+        for (attempt in 0..1) {
+            if (attempt > 0) kotlinx.coroutines.delay(1200L)
+            try {
+                val resp = app.get(
+                    videoUrl,
+                    referer = referer,
+                    headers = mapOf("Accept" to "*/*"),
+                    timeout = 20L
+                )
+                val body = resp.text
+                if (resp.code != 200 || !body.contains("#EXTM3U")) {
+                    Log.w(TAG, "servidor no verificado (HTTP ${resp.code}), se emite igual: ${videoUrl.take(70)}")
+                    continue
+                }
+                val res = Regex("RESOLUTION=(\\d+)x(\\d+)").findAll(body)
+                    .map { it.groupValues[2].toIntOrNull() ?: 0 }
+                    .maxOrNull() ?: 0
+                return when {
+                    res >= 2160 -> Qualities.P2160
+                    res >= 1440 -> Qualities.P1440
+                    res >= 1080 -> Qualities.P1080
+                    res >= 720 -> Qualities.P720
+                    res >= 480 -> Qualities.P480
+                    res >= 360 -> Qualities.P360
+                    res >= 240 -> Qualities.P240
+                    else -> Qualities.Unknown
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "probe fallo (${e.javaClass.simpleName}), se emite igual")
             }
-            val res = Regex("RESOLUTION=(\\d+)x(\\d+)").findAll(body)
-                .map { it.groupValues[2].toIntOrNull() ?: 0 }
-                .maxOrNull() ?: 0
-            when {
-                res >= 2160 -> Qualities.P2160
-                res >= 1440 -> Qualities.P1440
-                res >= 1080 -> Qualities.P1080
-                res >= 720 -> Qualities.P720
-                res >= 480 -> Qualities.P480
-                res >= 360 -> Qualities.P360
-                res >= 240 -> Qualities.P240
-                else -> Qualities.Unknown
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "servidor caido: ${e.message}")
-            null
         }
+        return Qualities.Unknown
     }
 }

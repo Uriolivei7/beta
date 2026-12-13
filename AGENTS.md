@@ -5361,3 +5361,23 @@ Huella `BUILD v6 cargado - validacion adulta en busqueda`. Versión 5 → **6** 
 
 - **Pendiente en dispositivo**: compilar/subir cs3, instalar v3 y abrir Dead Account EP1. Esperado: huella `BUILD v3 cargado`, `17 subs emitidos` y ahora la lista de subtítulos con los 17 idiomas; al seleccionar uno debe cargar el texto del ASS.
 - **Regla para el repo**: los archivos de subtítulos pueden exigir el mismo `Referer` que el video (aquí `https://flixcloud.cc/`, host distinto del CDN `lostdreamland.cc`). Si los subtítulos se emiten pero aparecen vacíos, revisar los headers del `SubtitleFile` antes de culpar al parseo.
+
+## PelismasterProvider — "enlaces no encontrados" por probe fail-closed (12 Dic 2026 v2)
+
+**Síntoma (log del usuario, Doctor Who S6E8)**: `servers -> 3 ([ESP, LAT, SUB])`, luego 3× `servidor caido (502), se omite: .../video?tmdb=57243&type=tv&season=` y `loadLinks -> false links`. En la web el mismo episodido sí reproduce. Gumball, Hermanos de Sangre y Looney Tunes sí emitieron en la misma sesión.
+
+**Diagnóstico verificado**:
+- El `take(70)` del log hacía parecer que la URL estaba truncada en `&season=`. No lo estaba: es solo el corte del mensaje; la URL completa incluye `&episode=8&embed=<token>&noiframe=1`.
+- Reproducido el flujo desde PC: `page -> data-embed -> /api/player-pass -> /servers` devuelve 200 con 3 servidores; cada `video` responde **502** con `server: cloudflare` y cuerpo `moviemaster.lat | 502: Bad gateway`. Es un error del **upstream**, no del cliente: da igual con o sin `Referer: https://pelismaster.com/...`.
+- El bug del provider era `detectQuality()`: ante un 502 devolvía `null` y `loadLinks` hacía `?: continue`, descartando TODOS los servidores. Un 502 transitorio se convertía en "enlaces no encontrados", aunque el reproductor (que sí manda Referer y usa Cronet) pudiera cargar el enlace.
+
+**Fix v2 (`PelismasterProvider.kt`)**:
+1. `detectQuality(videoUrl, referer)` ahora manda `referer` + `Accept: */*`, reintenta una vez (1.2 s) y, si sigue sin 200/`#EXTM3U`, devuelve **`Qualities.Unknown`** en vez de `null` (fail-open). Nunca devuelve null salvo URL vacía.
+2. `loadLinks` usa `qualities.getOrNull(i) ?: Qualities.Unknown` y ya no omite el servidor por el probe. Solo se omite si `video` está vacío.
+3. Logs nuevos: `servidor no verificado (HTTP 502), se emite igual: ...` / `probe fallo (<clase>), se emite igual`.
+4. Huella `BUILD v2 cargado - probe fail-open` en `PelismasterPlugin.load()`.
+
+**Estado**: versiones a **2** (`PelismasterProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente tras compilar. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :PelismasterProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: compilar/subir cs3, instalar v2 y repetir Doctor Who S6E8. Esperado: `BUILD v2 cargado`, `servidor no verificado (HTTP 502), se emite igual` ×3, `link: Servidor X [...] (hls, Unknown)` y `loadLinks -> true links`. Si el reproductor vuelve a dar error, el 502 ya no es transitorio sino caída del upstream y no hay fix desde el plugin.
+- **Regla para el repo**: un probe de calidad no debe decidir si un enlace se ofrece; ante respuestas 5xx/timeout del CDN es mejor emitir con calidad Unknown y dejar que el reproductor lo intente con sus headers. Los 502/503 de Cloudflare suelen ser del origen (`Bad gateway`), no bloqueos al cliente.
