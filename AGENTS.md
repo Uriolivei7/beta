@@ -5547,3 +5547,18 @@ Se conservan las 3 rondas de `/servers`, los 3 reintentos y el filtro de anuncio
 
 - **Pendiente en dispositivo**: instalar v10 y abrir una película/serie: la sinopsis debe arrancar directamente con la trama, sin el texto "Ver … online gratis…". Huella `BUILD v10 cargado - sinopsis sin promo`.
 - **Nota**: el diff actual de `plugins.json` también muestra `tvTypes` con `Cartoon` añadido; ese cambio no fue de esta edición (se conservó tal cual).
+
+## PelismasterProvider — sinopsis completa desde JSON-LD (13 Dic 2026 v11)
+
+**Síntoma del usuario**: tras v10 ya no salía el texto promocional, pero la sinopsis quedaba cortada (`Goblin, también…`) mientras en la web se veía completa.
+
+**Causa verificada**: el `og:description` del sitio está recortado con ellipsis:
+`Ver Goblin: El Guardián online gratis ... en HD: serie con todas sus temporadas y capítulos completos. Goblin, también…`
+La descripción completa está en el **JSON-LD** de la página:
+`"@type":"TVSeries", "description":"Goblin, también conocida en español como El guardián: El dios solitario y grande,  es una serie de televisión surcoreana ... protagonizada por Gong Yoo, ... Yook Sungjae."`
+
+**Fix v11**: nuevos `findLdDescription()` / `jsonLdDescription()` recorren los `<script type="application/ld+json]">` (objeto o array), buscan un nodo con `@type` TVSeries/Movie/Anime y devuelven su `description`. `load()` usa esa descripción primero y recurre al `og:description` (pasado por `cleanPlot`) solo si no hay JSON-LD. Añadido `import org.json.JSONArray`.
+
+**Estado**: versiones a **11** (`PelismasterProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :PelismasterProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar v11 y abrir Goblin: El Guardián. Esperado: sinopsis completa desde "Goblin, también conocida…" hasta "…Yook Sungjae.", sin el prefijo "Ver … online gratis…". Huella `BUILD v11 cargado - sinopsis completa del JSON-LD`.
