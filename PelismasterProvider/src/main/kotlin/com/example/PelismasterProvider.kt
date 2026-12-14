@@ -68,7 +68,7 @@ class PelismasterProvider : MainAPI() {
     private val PROMO_RE = Regex(
         """(?i)^\s*(?:ver|puedes ver|disfruta|mira)\s+.*?\bonline\s+gratis\b.*?\.\s*"""
     )
-    
+
     private fun findLdDescription(node: Any?): String? {
         when (node) {
             is JSONObject -> {

@@ -11,10 +11,16 @@ import android.webkit.WebViewClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 
 object CfBypass {
-    private const val TAG = "NinjaCF"
+
+    private const val TAG = "AnimeNINJA"
+
+    private val bypassMutex = Mutex()
+    private var cachedClearance: Pair<String, Long>? = null
+    private const val CACHE_TTL = 20 * 60 * 1000L
 
     private const val PROBE_JS = """
 (function(){
@@ -58,7 +64,21 @@ object CfBypass {
         return ua
     }
 
-    suspend fun solve(pageUrl: String, appCtx: Context, waitMs: Long = 45000L): String? = withContext(Dispatchers.Main) {
+    suspend fun solve(pageUrl: String, appCtx: Context, waitMs: Long = 45000L): String? {
+        val host = pageUrl.substringAfter("//").substringBefore("/")
+        cachedClearance?.let { (cookies, ts) ->
+            if (System.currentTimeMillis() - ts < CACHE_TTL && cookies.contains(host)) {
+                Log.d(TAG, "CF clearance reutilizada de cache (${cookies.length} chars)")
+                return cookies
+            }
+        }
+        bypassMutex.lock()
+        return try {
+            val cached = cachedClearance
+            if (cached != null && System.currentTimeMillis() - cached.second < CACHE_TTL && cached.first.contains(host)) {
+                return cached.first
+            }
+            val result = withContext<String?>(Dispatchers.Main) {
         var webView: WebView? = null
         try {
             webView = WebView(appCtx)
@@ -130,6 +150,12 @@ object CfBypass {
             null
         } finally {
             try { webView?.destroy() } catch (_: Exception) {}
+            }
         }
+        if (!result.isNullOrBlank()) cachedClearance = result to System.currentTimeMillis()
+        result
+    } finally {
+        bypassMutex.unlock()
     }
+}
 }

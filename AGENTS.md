@@ -5562,3 +5562,41 @@ La descripción completa está en el **JSON-LD** de la página:
 **Estado**: versiones a **11** (`PelismasterProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance 0 errores en los 2 `.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :PelismasterProvider:make --console=plain -q`.
 
 - **Pendiente en dispositivo**: instalar v11 y abrir Goblin: El Guardián. Esperado: sinopsis completa desde "Goblin, también conocida…" hasta "…Yook Sungjae.", sin el prefijo "Ver … online gratis…". Huella `BUILD v11 cargado - sinopsis completa del JSON-LD`.
+
+## AnimeNINJA — CF bypass: serializar WebViews y cachear cf_clearance (13 Dic 2026 v5)
+
+**Síntoma (log del usuario, build v4)**: las 7 secciones del home dan `HTTP 403 challenge/error (len≈5200), probando bypass CF`; aparece `[WebView] renderizando ...` (el fallback genérico) y 40-50 s después `[home Fantasía] WebView no superó el challenge`. Verificado desde PC: `www.veranime.ninja/` y `/genero/fantasia/` devuelven 403 con ~5 KB → es un challenge real de Cloudflare, no un bloqueo duro 1020.
+
+**Causas encontradas**:
+1. `getMainPage` lanza una petición por sección y CS3 las ejecuta en paralelo → **7 `getDoc` simultáneos**, cada uno creando su propio WebView (bypass de 45 s + fallback de 30 s) compartiendo el `CookieManager` global → se pisan entre sí y ninguno resuelve.
+2. Los logs de `CfBypass` usaban TAG `NinjaCF`, así que **no aparecían** con el filtro `AnimeNINJA` del usuario; no se podía ver si el `probe` decía `click`, `auto`, `blocked` o `none`.
+
+**Fix v5 (`CfBypass.kt`)**:
+1. `bypassMutex` (kotlinx `Mutex`): un solo WebView vivo a la vez, con doble chequeo de caché dentro del lock.
+2. `cachedClearance`: guarda las cookies con `cf_clearance` durante 20 min por host; las siguientes secciones reutilizan ese valor sin abrir WebView.
+3. TAG cambiado a `AnimeNINJA` para que `probe=...`, `page finished=...`, `cf_clearance obtenida` y `click=...` aparezcan en el filtro habitual.
+4. Huella `BUILD v5 cargado - CF serializado y cacheado`.
+
+**Estado**: versiones a **5** (`NinjaProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance robusto 0 errores en `CfBypass.kt` (el checker simple sigue dando falsos positivos preexistentes en `NinjaProvider.kt`). **No compilado por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar v5 y capturar `adb logcat -s AnimeNINJA` desde el arranque. Con el mutex solo debe aparecer **un** `renderizando` y luego `cf_clearance reutilizada de cache` para las demás secciones.
+- **Si `probe=click`**: el WebView oculto no puede resolver Turnstile (necesita clic real en un widget visible). El cs3 de referencia usa `CfWebViewDialog` (WebView dentro de un dialog visible) — siguiente paso sería mostrar ese dialog, no seguir ajustando el JS. Si `probe=auto`/`none` y aparece `cf_clearance obtenida`, el fix ya es suficiente.
+
+## AnimeNINJA — fix de compilación del CF bypass (13 Dic 2026 v6)
+
+**Error del usuario al compilar v5**: `Return type mismatch: expected 'String', actual 'Unit'`, `Unresolved reference 'result'` (×3) en líneas 82/155/156, y `Cannot infer type for type parameter A/B`.
+
+**Causa**: el `bypassMutex.withLock { ... }` (inline, genérico) contenía un `return@withLock cookies` y un `withContext(Dispatchers.Main) { ... }` sin tipo explícito; eso impedía inferir `T` y dejaba `result` fuera del scope visible.
+
+**Fix v6 (`CfBypass.kt`)**:
+1. `bypassMutex.lock()` + `return try { ... } finally { bypassMutex.unlock() }` en vez de `withLock { }` — evita la inferencia genérica y mantiene la serialización.
+2. Doble chequeo de caché con `val cached = cachedClearance; if (...) return cached.first`.
+3. `withContext<String?>(Dispatchers.Main) { ... }` con tipo explícito; `result` queda declarado en el mismo bloque `try` donde se usa.
+4. Import `kotlinx.coroutines.sync.withLock` eliminado (ya no se usa).
+5. Huella `BUILD v6 cargado - CF compila`.
+
+**Verificación**: balance robusto 0 errores. El frontend del compilador Kotlin aislado ya no reporta los errores de tipos anteriores (el backend falla por el classpath incompleto de la verificación aislada, no por el código). **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: compilar/instalar v6 y repetir el arranque con `adb logcat -s AnimeNINJA`. Esperado: un solo `renderizando`, `probe=auto`, y `cf_clearance obtenida` o `timeout esperando cf_clearance`. Si sigue sin clearance con un solo WebView, el siguiente paso es el dialog visible (ver sección v5).
+
+**Regla para el repo**: no anidar `withContext` sin tipo explícito dentro de `Mutex.withLock` con `return@withLock`; preferir `lock()/unlock()` con `try/finally` cuando hay retornos condicionales.
