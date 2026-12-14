@@ -149,7 +149,7 @@ class NinjaProvider : MainAPI() {
         }
         Log.d(TAG, "[$logTag] HTTP ${code ?: "?"} challenge/error (len=${body?.length ?: 0}), probando bypass CF")
 
-        val ctx = pluginContext?.applicationContext
+        val ctx = pluginContext
         if (ctx != null) {
             val cookies = try {
                 CfBypass.solve(url, ctx)

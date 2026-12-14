@@ -1,5 +1,7 @@
 package com.example
 
+import android.app.Activity
+import android.app.Dialog
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -8,6 +10,9 @@ import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -63,6 +68,70 @@ object CfBypass {
         }
         return ua
     }
+    
+    private suspend fun solveWithDialog(activity: Activity, pageUrl: String, waitMs: Long): String? =
+        withContext(Dispatchers.Main) {
+            var dialog: Dialog? = null
+            var webView: WebView? = null
+            try {
+                val wv = WebView(activity)
+                webView = wv
+                val cm = CookieManager.getInstance()
+                cm.setAcceptCookie(true)
+                cm.setAcceptThirdPartyCookies(wv, true)
+                wv.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    databaseEnabled = true
+                    cacheMode = WebSettings.LOAD_NO_CACHE
+                    mediaPlaybackRequiresUserGesture = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    loadsImagesAutomatically = true
+                    userAgentString = cleanUa(wv)
+                }
+                val ua = wv.settings.userAgentString.orEmpty()
+                val holder = FrameLayout(activity).apply {
+                    layoutParams = ViewGroup.LayoutParams(900, 1100)
+                    addView(wv, ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    ))
+                }
+                dialog = Dialog(activity, android.R.style.Theme_DeviceDefault_Dialog).apply {
+                    setContentView(holder)
+                    setTitle("Verificación de Cloudflare")
+                    setOnDismissListener { Log.d(TAG, "CF dialog cerrado") }
+                }
+                wv.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        Log.d(TAG, "dialog page finished=$url")
+                        wv.evaluateJavascript(PROBE_JS) { raw -> Log.d(TAG, "dialog probe=" + raw) }
+                    }
+                }
+                Log.d(TAG, "CF dialog visible: ${pageUrl.take(90)} UA=${ua.take(50)}")
+                dialog.show()
+                wv.loadUrl(pageUrl, mapOf("User-Agent" to ua))
+
+                val deadline = System.currentTimeMillis() + waitMs
+                while (System.currentTimeMillis() < deadline) {
+                    val cookies = cm.getCookie(pageUrl).orEmpty()
+                    if (Regex("cf_clearance=[^;]{15,}").containsMatchIn(cookies)) {
+                        Log.d(TAG, "cf_clearance obtenida en dialog (${cookies.length} chars)")
+                        return@withContext cookies
+                    }
+                    delay(1000L)
+                }
+                Log.w(TAG, "CF dialog timeout sin cf_clearance")
+                null
+            } catch (t: Throwable) {
+                Log.w(TAG, "CF dialog error: ${t::class.simpleName}: ${t.message}")
+                null
+            } finally {
+                try { dialog?.dismiss() } catch (_: Exception) {}
+                try { webView?.destroy() } catch (_: Exception) {}
+            }
+        }
 
     suspend fun solve(pageUrl: String, appCtx: Context, waitMs: Long = 45000L): String? {
         val host = pageUrl.substringAfter("//").substringBefore("/")
@@ -70,6 +139,23 @@ object CfBypass {
             if (System.currentTimeMillis() - ts < CACHE_TTL && cookies.contains(host)) {
                 Log.d(TAG, "CF clearance reutilizada de cache (${cookies.length} chars)")
                 return cookies
+            }
+        }
+        val activity = appCtx as? Activity
+        if (activity != null && !activity.isFinishing) {
+            bypassMutex.lock()
+            return try {
+                val cached = cachedClearance
+                if (cached != null && System.currentTimeMillis() - cached.second < CACHE_TTL && cached.first.contains(host)) {
+                    return cached.first
+                }
+                val result = withContext<String?>(Dispatchers.Main) {
+                    solveWithDialog(activity, pageUrl, 60000L)
+                }
+                if (!result.isNullOrBlank()) cachedClearance = result to System.currentTimeMillis()
+                result
+            } finally {
+                bypassMutex.unlock()
             }
         }
         bypassMutex.lock()

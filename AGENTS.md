@@ -5600,3 +5600,19 @@ La descripción completa está en el **JSON-LD** de la página:
 - **Pendiente en dispositivo**: compilar/instalar v6 y repetir el arranque con `adb logcat -s AnimeNINJA`. Esperado: un solo `renderizando`, `probe=auto`, y `cf_clearance obtenida` o `timeout esperando cf_clearance`. Si sigue sin clearance con un solo WebView, el siguiente paso es el dialog visible (ver sección v5).
 
 **Regla para el repo**: no anidar `withContext` sin tipo explícito dentro de `Mutex.withLock` con `return@withLock`; preferir `lock()/unlock()` con `try/finally` cuando hay retornos condicionales.
+
+## AnimeNINJA — dialog visible para Cloudflare (13 Dic 2026 v7)
+
+**Log v6 del usuario**: con el mutex ya hay **un solo** `renderizando`, pero el WebView oculto da `probe=auto` → `probe=none` → `timeout esperando cf_clearance` (45 s); luego `renderViaWebView` también falla (`WebView devolvió vacío`) y CloudStream mata la carga con `TimeoutCancellationException: Timed out waiting for 120000 ms`. Conclusión: el WebView **oculto** no resuelve Turnstile.
+
+**Fix v7 (`CfBypass.kt`, `NinjaProvider.kt`)**:
+1. Nueva `solveWithDialog(activity, pageUrl, waitMs)`: crea el WebView dentro de un `android.app.Dialog` **visible** (título "Verificación de Cloudflare"), con el UA limpio, cookies de terceros, `onPageFinished` con `dialog probe=...`, y poll de 1 s hasta 60 s buscando `cf_clearance` en `CookieManager`. Cierra el dialog y destruye el WebView al terminar.
+2. `solve()` usa esa vía cuando `appCtx is Activity`; si no lo es, conserva el camino oculto anterior como respaldo. Sigue con `bypassMutex` y caché de 20 min.
+3. `getDoc()` pasa `pluginContext` (sin `.applicationContext`) para que el Activity llegue al dialog.
+4. Huella `BUILD v7 cargado - CF dialog visible`.
+
+**Estado**: versiones a **7** (`NinjaProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance robusto 0 errores en `CfBypass.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: al abrir el home aparecerá un **dialog de verificación**. Si el challenge es automático, se cerrará solo enseguida; si pide clic, el usuario debe completarlo. Esperado en log: `CF dialog visible`, `dialog probe=auto|click`, `cf_clearance obtenida en dialog`, y luego `cf_clearance reutilizada de cache` para las demás secciones.
+- **Si no aparece el dialog**: `pluginContext` no es una Activity; en ese caso `/NinjaProvider.kt` debe guardar una Activity real (o pasarla desde el plugin) — revisar el log.
+- **Regla para el repo**: Turnstile/Challenge JS de Cloudflare requiere WebView visible (o interacción real); un WebView oculto con `evaluateJavascript` no basta. El cs3 de referencia usa `CfWebViewDialog` + poll de 120 s.
