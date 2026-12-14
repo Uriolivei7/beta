@@ -23,7 +23,7 @@ import org.json.JSONObject
 object CfBypass {
 
     private const val TAG = "AnimeNINJA"
-    
+
     private const val CHROME_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36"
 
@@ -31,6 +31,9 @@ object CfBypass {
     private var cachedClearance: Pair<String, Long>? = null
     private const val CACHE_TTL = 20 * 60 * 1000L
     private var renderedHtml: String? = null
+    private var challengeUnresolved = false
+
+    fun wasChallengeUnresolved(): Boolean = challengeUnresolved
 
     fun takeRenderedHtml(): String? {
         val h = renderedHtml
@@ -105,6 +108,7 @@ object CfBypass {
                     setOnDismissListener { Log.d(TAG, "CF dialog cerrado") }
                 }
                 var htmlReady = false
+                var challengeSeen = false
                 wv.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
@@ -122,6 +126,7 @@ object CfBypass {
                                 html.contains("Attention Required")
                             Log.d(TAG, "dialog html len=${html.length} challenge=$challenge")
                             if (html.isNotBlank() && !challenge) htmlReady = true
+                            if (challenge) challengeSeen = true
                         }
                     }
                 }
@@ -145,6 +150,11 @@ object CfBypass {
                         Log.d(TAG, "CF dialog: HTML renderizado listo, reutilizando sin clearance")
                         break
                     }
+                    if (challengeSeen) {
+                        challengeUnresolved = true
+                        Log.w(TAG, "CF dialog: challenge no resuelto en WebView, abortando sin esperar")
+                        break
+                    }
                     delay(1000L)
                 }
                 if (!htmlReady) Log.w(TAG, "CF dialog timeout sin cf_clearance ni HTML")
@@ -159,6 +169,7 @@ object CfBypass {
         }
 
     suspend fun solve(pageUrl: String, appCtx: Context, waitMs: Long = 45000L): String? {
+        challengeUnresolved = false
         val host = pageUrl.substringAfter("//").substringBefore("/")
         cachedClearance?.let { (cookies, ts) ->
             if (System.currentTimeMillis() - ts < CACHE_TTL && cookies.contains(host)) {

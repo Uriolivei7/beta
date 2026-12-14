@@ -180,6 +180,10 @@ class NinjaProvider : MainAPI() {
                     return Jsoup.parse(html, url)
                 }
             }
+            if (CfBypass.wasChallengeUnresolved()) {
+                Log.w(TAG, "[$logTag] CF challenge no resuelto en este dispositivo/red, sin enlaces")
+                return null
+            }
         }
         val rendered = renderViaWebView(
             url, mainUrl,

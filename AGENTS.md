@@ -5647,3 +5647,20 @@ La descripción completa está en el **JSON-LD** de la página:
 **Estado**: versiones a **9** (`NinjaProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance robusto 0 errores en `CfBypass.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
 
 - **Pendiente en dispositivo**: instalar v9 y abrir el home. Esperado en log: `CF dialog visible ... UA=Mozilla/5.0 (Windows NT ... Chrome/127...)`, `dialog html len=... challenge=false` y tarjetas cargando. Si `challenge=true` otra vez, **no seguir probando UAs a ciegas**: en WSA este managed challenge no se resuelve desde el plugin; la vía real sería importar la cookie `cf_clearance` desde el navegador donde sí se verifica (o usar otro dispositivo/red). Documentar y dejar el provider en ese estado.
+
+## AnimeNINJA — estado final: CF no resoluble en WSA, abortar rápido (13 Dic 2026 v10)
+
+**Log v9 del usuario**: con UA Chrome/127 Windows y client hints coherentes, el WebView sigue devolviendo `dialog html len≈44800 challenge=true` para todas las secciones; `cf_clearance` nunca aparece y CloudStream acaba con `TimeoutCancellationException: 120000 ms`. El sitio se verifica solo en el navegador de escritorio del usuario, pero no en el WebView embebido en WSA (Subsystem for Android). **No se siguen probando UAs.**
+
+**Fix v10 (solo UX, no resolución)**:
+1. `CfBypass` marca `challengeUnresolved` en cuanto `onPageFinished` confirma que el HTML sigue siendo challenge y aborta el poll de inmediato (antes esperaba 30 s).
+2. `getDoc()` ve `wasChallengeUnresolved()` y devuelve `null` sin caer en el `renderViaWebView` de 30 s.
+3. Log claro: `[home X] CF challenge no resuelto en este dispositivo/red, sin enlaces`.
+4. Huella `BUILD v10 cargado - CF aborta rapido`.
+
+Resultado: el home falla en ~2-4 s por sección en vez de colgarse ~2 min, y el motivo queda en el log. El catálogo seguirá vacío mientras el challenge no se resuelva en este entorno.
+
+**Estado**: versiones a **10** (`NinjaProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance robusto 0 errores en `CfBypass.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
+
+- **Únicas vías reales para que funcione**: usar el plugin en otro dispositivo/red donde Cloudflare no desafíe al WebView, o importar la cookie `cf_clearance` obtenida en el navegador donde sí se verifica. No hay fix de parser, UA ni headers que cambie esto desde el plugin en WSA.
+- **Nota**: los providers alternativos (Tioanime, Jkanime, Animeav1, Monoschinos, Animeflvnet) no tienen este challenge y pueden usarse mientras tanto.
