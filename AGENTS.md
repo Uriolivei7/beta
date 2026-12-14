@@ -5664,3 +5664,36 @@ Resultado: el home falla en ~2-4 s por sección en vez de colgarse ~2 min, y el 
 
 - **Únicas vías reales para que funcione**: usar el plugin en otro dispositivo/red donde Cloudflare no desafíe al WebView, o importar la cookie `cf_clearance` obtenida en el navegador donde sí se verifica. No hay fix de parser, UA ni headers que cambie esto desde el plugin en WSA.
 - **Nota**: los providers alternativos (Tioanime, Jkanime, Animeav1, Monoschinos, Animeflvnet) no tienen este challenge y pueden usarse mientras tanto.
+
+## Tvporinternet2Provider — fallo compileDebugKotlin en Actions (13 Dic 2026 v2)
+
+**Reporte**: GitHub Actions falla en `:Tvporinternet2Provider:compileDebugKotlin` con `A failure occurred while executing GradleCompilerRunnerWithWorkers... Compilation error`, sin líneas `e:` en el mensaje pegado.
+
+**Diagnóstico**: el provider compila correctamente con el compilador Kotlin aislado (2.3.0, jvm-target 1.8, classpath del repo) — se generan los `.class` de `Tvporinternet2Provider` y `Tvporinternet2Plugin`, solo warnings. Por tanto **no es un error de sintaxis/types del provider**; apunta al desajuste de JVM target del root (fuerza 1.8) frente al plugin cloudstream (tasks Java 11), el mismo problema que se corrigió en `YoutubeProvider`.
+
+**Fix aplicado (`Tvporinternet2Provider/build.gradle.kts`)**:
+- `android { compileOptions { sourceCompatibility/targetCompatibility = JavaVersion.VERSION_11 } }`
+- `kotlin { compilerOptions { jvmTarget = JVM_11 } }`
+- `tasks.withType<KotlinJvmCompile>().configureEach { compilerOptions.jvmTarget = JVM_11 }`
+- `version = 1 → 2` (`plugins.json` ya estaba en 2; ahora quedó sincronizado).
+
+**Estado**: no compilado con Gradle por regla del repo. Comando: `.\gradlew.bat :Tvporinternet2Provider:make --console=plain -q`.
+
+- **Si Actions vuelve a fallar**: hace falta el bloque de líneas `e:` del log de "Build Plugins" (el mensaje genérico no dice qué archivo/línea). Sin eso no se puede afinar más; el código en sí ya pasó el compilador aislado.
+
+## Fix global de compilación: JVM 11 en el root (13 Dic 2026)
+
+**Síntoma**: Actions falla en módulos distintos con el mismo error genérico:
+`Execution failed for task ':X:compileDebugKotlin' > Compilation error. See log for more details` — primero `YoutubeProvider`, luego `Tvporinternet2Provider` y `UniquestreamProvider`.
+
+**Causa raíz**: el root (`build.gradle.kts`) forzaba `JavaVersion.VERSION_1_8` y `jvmTarget=JVM_1_8` para todos los subproyectos, pero el jar de CloudStream tiene `AppUtils.parseJson`/`toJson` **inline compilados a JVM 11**. UniquestreamProvider usa `parseJson` en 9 puntos; otros módulos usan `ByseExtractor` (también inline JVM 11). Resultado: `Cannot inline bytecode built with JVM target 11 into bytecode built with 1.8` → `compileDebugKotlin` falla.
+
+**Fix aplicado (`build.gradle.kts`, bloque `subprojects`)**:
+- `sourceCompatibility` / `targetCompatibility` → `JavaVersion.VERSION_11`
+- `KotlinJvmCompile.compilerOptions.jvmTarget` → `JvmTarget.JVM_11`
+
+Esto arregla de una vez todos los módulos; los que ya tenían JVM 11 explícito (Clowniptv, ElChavo8TV, MoviePlus, NetNaija, Serieskao, Tvporinternet2, Youtube) quedan igual, y `CloudSyncProvider` (único con JVM 1.8 explícito) mantiene su configuración local.
+
+**Estado**: **no compilado con Gradle por regla del repo**. Hay que hacer push y revisar el run de Actions; esperado que pasen `compileDebugKotlin` de todos los módulos y `BUILD_OK=1`.
+
+- **Si algún módulo sigue fallando**: hace falta el bloque de líneas `e:` del log de "Build Plugins" (el mensaje genérico no identifica archivo/línea). Verificado: `UniquestreamProvider` y `Tvporinternet2Provider` compilan bien con el compilador Kotlin aislado, así que su código no era el problema.
