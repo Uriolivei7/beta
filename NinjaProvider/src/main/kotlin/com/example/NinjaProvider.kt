@@ -173,6 +173,13 @@ class NinjaProvider : MainAPI() {
                 }
                 Log.w(TAG, "[$logTag] cf_clearance no sirvió (HTTP ${retry?.code})")
             }
+            if (cookies.isNullOrBlank()) {
+                val html = CfBypass.takeRenderedHtml()
+                if (!html.isNullOrBlank() && !isCfChallenge(html)) {
+                    Log.d(TAG, "[$logTag] HTML del dialog CF len=${html.length}")
+                    return Jsoup.parse(html, url)
+                }
+            }
         }
         val rendered = renderViaWebView(
             url, mainUrl,

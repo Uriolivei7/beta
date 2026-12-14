@@ -5616,3 +5616,20 @@ La descripción completa está en el **JSON-LD** de la página:
 - **Pendiente en dispositivo**: al abrir el home aparecerá un **dialog de verificación**. Si el challenge es automático, se cerrará solo enseguida; si pide clic, el usuario debe completarlo. Esperado en log: `CF dialog visible`, `dialog probe=auto|click`, `cf_clearance obtenida en dialog`, y luego `cf_clearance reutilizada de cache` para las demás secciones.
 - **Si no aparece el dialog**: `pluginContext` no es una Activity; en ese caso `/NinjaProvider.kt` debe guardar una Activity real (o pasarla desde el plugin) — revisar el log.
 - **Regla para el repo**: Turnstile/Challenge JS de Cloudflare requiere WebView visible (o interacción real); un WebView oculto con `evaluateJavascript` no basta. El cs3 de referencia usa `CfWebViewDialog` + poll de 120 s.
+
+## AnimeNINJA — reutilizar el HTML del dialog en vez de OkHttp (13 Dic 2026 v8)
+
+**Log v7 del usuario**: el dialog visible aparece (`CF dialog visible`), la página carga (`dialog page finished`) y `dialog probe="none"`, pero **no hay `cf_clearance`** y el dialog se cierra por timeout. Después `app.get` sigue dando 403. El usuario confirma que en la web se verifica solo, sin marcar nada.
+
+**Causa**: es un **managed challenge** de Cloudflare: el WAF acepta al WebView (Chromium) pero sigue rechazando a OkHttp por huella TLS (mismo patrón de MoviePlus/LuLu). No se necesita cookie nueva: el WebView ya tiene el HTML correcto.
+
+**Fix v8 (`CfBypass.kt`, `NinjaProvider.kt`)**:
+1. `solveWithDialog()` guarda `document.documentElement.outerHTML` del WebView en `CfBypass.renderedHtml` al terminar la carga (JS `JSON.stringify(...)` + `JSONObject` para desescapar). Si el HTML no contiene marcadores de challenge, marca `htmlReady` y **termina el poll de inmediato** (no espera los 60 s).
+2. `CfBypass.takeRenderedHtml()` entrega ese HTML una vez y lo limpia.
+3. `getDoc()` usa ese HTML directamente (`Jsoup.parse(html, url)`) cuando `solve()` no devolvió cookies, **antes** de caer al `renderViaWebView` de 30 s. Así se evita el segundo WebView y el kill de 120 s.
+4. Huella `BUILD v8 cargado - CF reusa HTML del dialog`.
+
+**Estado**: versiones a **8** (`NinjaProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance robusto 0 errores en `CfBypass.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar v8 y abrir el home. Esperado: `CF dialog visible` → `dialog page finished` → `dialog html len=<grande> challenge=false` → `CF dialog: HTML renderizado listo` → `[home X] HTML del dialog CF len=...` y las tarjetas cargan. El dialog se cierra solo en ~2-4 s por sección (la primera); las demás usan caché o su propio HTML.
+- **Regla para el repo**: cuando un managed challenge se resuelve sin `cf_clearance`, reutilizar el HTML renderizado por Chromet/WebView en lugar de repetir la petición con OkHttp.

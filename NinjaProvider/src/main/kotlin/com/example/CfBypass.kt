@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 object CfBypass {
 
@@ -26,6 +27,13 @@ object CfBypass {
     private val bypassMutex = Mutex()
     private var cachedClearance: Pair<String, Long>? = null
     private const val CACHE_TTL = 20 * 60 * 1000L
+    private var renderedHtml: String? = null
+
+    fun takeRenderedHtml(): String? {
+        val h = renderedHtml
+        renderedHtml = null
+        return h
+    }
 
     private const val PROBE_JS = """
 (function(){
@@ -68,7 +76,7 @@ object CfBypass {
         }
         return ua
     }
-    
+
     private suspend fun solveWithDialog(activity: Activity, pageUrl: String, waitMs: Long): String? =
         withContext(Dispatchers.Main) {
             var dialog: Dialog? = null
@@ -102,11 +110,25 @@ object CfBypass {
                     setTitle("Verificación de Cloudflare")
                     setOnDismissListener { Log.d(TAG, "CF dialog cerrado") }
                 }
+                var htmlReady = false
                 wv.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         Log.d(TAG, "dialog page finished=$url")
                         wv.evaluateJavascript(PROBE_JS) { raw -> Log.d(TAG, "dialog probe=" + raw) }
+                        wv.evaluateJavascript("JSON.stringify(document.documentElement.outerHTML)") { raw ->
+                            val html = try {
+                                JSONObject("{\"h\":$raw}").getString("h")
+                            } catch (_: Exception) {
+                                ""
+                            }
+                            renderedHtml = html
+                            val challenge = html.contains("Just a moment") ||
+                                html.contains("challenge-platform") || html.contains("cf_chl") ||
+                                html.contains("Attention Required")
+                            Log.d(TAG, "dialog html len=${html.length} challenge=$challenge")
+                            if (html.isNotBlank() && !challenge) htmlReady = true
+                        }
                     }
                 }
                 Log.d(TAG, "CF dialog visible: ${pageUrl.take(90)} UA=${ua.take(50)}")
@@ -120,9 +142,13 @@ object CfBypass {
                         Log.d(TAG, "cf_clearance obtenida en dialog (${cookies.length} chars)")
                         return@withContext cookies
                     }
+                    if (htmlReady) {
+                        Log.d(TAG, "CF dialog: HTML renderizado listo, reutilizando sin clearance")
+                        break
+                    }
                     delay(1000L)
                 }
-                Log.w(TAG, "CF dialog timeout sin cf_clearance")
+                if (!htmlReady) Log.w(TAG, "CF dialog timeout sin cf_clearance ni HTML")
                 null
             } catch (t: Throwable) {
                 Log.w(TAG, "CF dialog error: ${t::class.simpleName}: ${t.message}")
