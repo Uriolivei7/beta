@@ -5633,3 +5633,17 @@ La descripción completa está en el **JSON-LD** de la página:
 
 - **Pendiente en dispositivo**: instalar v8 y abrir el home. Esperado: `CF dialog visible` → `dialog page finished` → `dialog html len=<grande> challenge=false` → `CF dialog: HTML renderizado listo` → `[home X] HTML del dialog CF len=...` y las tarjetas cargan. El dialog se cierra solo en ~2-4 s por sección (la primera); las demás usan caché o su propio HTML.
 - **Regla para el repo**: cuando un managed challenge se resuelve sin `cf_clearance`, reutilizar el HTML renderizado por Chromet/WebView en lugar de repetir la petición con OkHttp.
+
+## AnimeNINJA — UA Chrome/127 para el challenge (13 Dic 2026 v9)
+
+**Log v8 del usuario**: el dialog carga la página pero `dialog html len≈45105 challenge=true` → sigue siendo la página de "Just a moment..."; el `probe="none"` es el estado inicial del challenge, que **nunca termina** en el WebView y acaba en `TimeoutCancellationException: 120000 ms`. El UA del log v7 era `Mozilla/5.0 (Linux; Android 13; Subsystem for Android(TM) ...` → el dispositivo es **WSA**, y ese fingerprint es probablemente lo que Cloudflare desafía (en el navegador de escritorio del mismo usuario se verifica solo).
+
+**Fix v9 (`CfBypass.kt`)**:
+1. `CHROME_UA` fijo de Chrome/127 Windows; `cleanUa()` lo devuelve (antes solo limpiaba `; wv`, dejando "Subsystem for Android").
+2. `loadUrl` del dialog envía también `Sec-CH-UA` (Chromium 127), `Sec-CH-UA-Mobile: ?0` y `Sec-CH-UA-Platform: "Windows"` para que el UA y los client hints sean coherentes.
+3. Timeout del dialog reducido de 60 s a 30 s para no chocar con el kill de 120 s de CloudStream.
+4. Huella `BUILD v9 cargado - CF UA Chrome127`.
+
+**Estado**: versiones a **9** (`NinjaProvider/build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` sigue 0, pendiente. Balance robusto 0 errores en `CfBypass.kt`. **No compilado por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar v9 y abrir el home. Esperado en log: `CF dialog visible ... UA=Mozilla/5.0 (Windows NT ... Chrome/127...)`, `dialog html len=... challenge=false` y tarjetas cargando. Si `challenge=true` otra vez, **no seguir probando UAs a ciegas**: en WSA este managed challenge no se resuelve desde el plugin; la vía real sería importar la cookie `cf_clearance` desde el navegador donde sí se verifica (o usar otro dispositivo/red). Documentar y dejar el provider en ese estado.

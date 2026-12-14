@@ -23,6 +23,9 @@ import org.json.JSONObject
 object CfBypass {
 
     private const val TAG = "AnimeNINJA"
+    
+    private const val CHROME_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36"
 
     private val bypassMutex = Mutex()
     private var cachedClearance: Pair<String, Long>? = null
@@ -66,16 +69,7 @@ object CfBypass {
 })()
 """
 
-    private fun cleanUa(wv: WebView): String {
-        var ua = wv.settings.userAgentString.orEmpty()
-            .replace("; wv", "")
-            .replace(Regex("Version/[0-9.]+\\s*"), "")
-            .replace("Android TV", "Android")
-        if (ua.contains("Android") && !ua.contains("Mobile")) {
-            ua = ua.replace("Safari/", "Mobile Safari/")
-        }
-        return ua
-    }
+    private fun cleanUa(wv: WebView): String = CHROME_UA
 
     private suspend fun solveWithDialog(activity: Activity, pageUrl: String, waitMs: Long): String? =
         withContext(Dispatchers.Main) {
@@ -133,7 +127,12 @@ object CfBypass {
                 }
                 Log.d(TAG, "CF dialog visible: ${pageUrl.take(90)} UA=${ua.take(50)}")
                 dialog.show()
-                wv.loadUrl(pageUrl, mapOf("User-Agent" to ua))
+                wv.loadUrl(pageUrl, mapOf(
+                    "User-Agent" to ua,
+                    "Sec-CH-UA" to "\"Chromium\";v=\"127\", \"Not-A.Brand\";v=\"24\"",
+                    "Sec-CH-UA-Mobile" to "?0",
+                    "Sec-CH-UA-Platform" to "\"Windows\""
+                ))
 
                 val deadline = System.currentTimeMillis() + waitMs
                 while (System.currentTimeMillis() < deadline) {
@@ -176,7 +175,7 @@ object CfBypass {
                     return cached.first
                 }
                 val result = withContext<String?>(Dispatchers.Main) {
-                    solveWithDialog(activity, pageUrl, 60000L)
+                    solveWithDialog(activity, pageUrl, 30000L)
                 }
                 if (!result.isNullOrBlank()) cachedClearance = result to System.currentTimeMillis()
                 result
