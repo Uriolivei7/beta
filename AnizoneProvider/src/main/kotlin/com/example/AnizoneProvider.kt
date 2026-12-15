@@ -29,11 +29,6 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import android.util.Log
 import com.lagradost.cloudstream3.newSubtitleFile
-import okhttp3.Interceptor
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 
 class AnizoneProvider : MainAPI() {
 
@@ -138,7 +133,6 @@ class AnizoneProvider : MainAPI() {
                 }
             } catch (_: Exception) {}
         }
-        Log.w("AniZone", "findEpisodesXData: no pages.anime-detail (${candidates.count()} candidatos)")
         return null
     }
 
@@ -377,7 +371,7 @@ class AnizoneProvider : MainAPI() {
         }
         return null
     }
-
+    
     private suspend fun findEnglishTitle(detailUrl: String, queryTitle: String): String? {
         return try {
             val slug = detailUrl.trimEnd('/').substringAfterLast("/")
@@ -605,23 +599,13 @@ class AnizoneProvider : MainAPI() {
                 for (i in 0 until subs.length()) {
                     val s = subs.getJSONObject(i)
                     val file = s.optString("file").ifBlank { continue }
-                    val label = s.optString("title").ifBlank { s.optString("language") }
-                    Log.d("AniZoneSub", "-> [AniZone] Subtítulo encontrado: $label")
-                    val vtt = try {
-                        val subResp = app.get(file, headers = mapOf(
-                            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                            "Referer" to episodeUrl,
-                            "Cookie" to cookie.map { "${it.key}=${it.value}" }.joinToString("; ")
-                        ))
-                        AssVtt.convert(subResp.text)
-                    } catch (e: Exception) {
-                        Log.w("AniZoneSub", "No se pudo convertir subtítulo: ${e.message}; se emite el original")
-                        subtitleCallback.invoke(newSubtitleFile(label, file))
-                        continue
-                    }
-                    val fake = "$mainUrl/__assvtt/${episodeUrl.replace(Regex("[^A-Za-z0-9]"), "_").take(80)}_$i.vtt"
-                    AssVtt.cache[fake] = vtt
-                    subtitleCallback.invoke(newSubtitleFile(label, fake))
+                    Log.d("AniZoneSub", "-> [AniZone] Subtítulo encontrado: ${s.optString("title")}")
+                    subtitleCallback.invoke(
+                        newSubtitleFile(
+                            s.optString("title").ifBlank { s.optString("language") },
+                            file
+                        )
+                    )
                 }
             }
         } catch (e: Exception) {
@@ -648,22 +632,5 @@ class AnizoneProvider : MainAPI() {
             }
         )
         return true
-    }
-
-    override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor = Interceptor { chain ->
-        val url = chain.request().url.toString()
-        val vtt = AssVtt.cache[url]
-        if (vtt != null) {
-            Log.d("AniZoneSub", "VTT servido len=${vtt.length}: ${url.take(100)}")
-            Response.Builder()
-                .request(chain.request())
-                .protocol(Protocol.HTTP_1_1)
-                .code(200)
-                .message("OK")
-                .body(vtt.toResponseBody("text/vtt; charset=utf-8".toMediaType()))
-                .build()
-        } else {
-            chain.proceed(chain.request())
-        }
     }
 }
