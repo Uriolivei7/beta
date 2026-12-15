@@ -5697,3 +5697,22 @@ Esto arregla de una vez todos los módulos; los que ya tenían JVM 11 explícito
 **Estado**: **no compilado con Gradle por regla del repo**. Hay que hacer push y revisar el run de Actions; esperado que pasen `compileDebugKotlin` de todos los módulos y `BUILD_OK=1`.
 
 - **Si algún módulo sigue fallando**: hace falta el bloque de líneas `e:` del log de "Build Plugins" (el mensaje genérico no identifica archivo/línea). Verificado: `UniquestreamProvider` y `Tvporinternet2Provider` compilan bien con el compilador Kotlin aislado, así que su código no era el problema.
+
+## AnimeOnsen + Anizone — convertir ASS a VTT (sin servidor) (13 Dic 2026)
+
+**Síntoma**: en ambos providers aparece encima de las letras el código de dibujo ASS (`m 0 0 l 205 0 205 21 0 201`) en carteles con color. Verificado en ASS reales de AnimeOnsen:
+`Dialogue: 0,...,Sign,,0,0,0,,{\an9\bord0\p1\fscy220\alpha&H20&\c&H977C65&}m 0 0 l 200 0 200 55 0 55`
+`{\p1}` activa el modo dibujo vectorial (el cartel de fondo). media3 no lo interpreta y lo muestra como texto.
+
+**Fix (sin servidor)**: nuevo `AssVtt.kt` en ambos módulos (idéntico):
+1. `AssVtt.convert(ass)`: elimina bloques `{\p1...}` y comandos `m … l …`, quita todos los override tags (`\c`, `\fn`, `\bord`, `\shad`, `\fad`, `\alpha`, `\pos`, `\fscx/y`, `\frz`…), conserva `{anN}` para la posición (CloudStream lo respeta vía `CustomDecoder`) e `<i>/<b>` para cursiva/negrita, y convierte tiempos ASS a WebVTT.
+2. `AssVtt.cache` guarda el VTT generado; cada provider emite una URL falsa `__assvtt/{id}.vtt` y añade `getVideoInterceptor` que la sirve con `Content-Type: text/vtt` (patrón Reanime/Donghualife). El interceptor pasa por `chain.proceed` todo lo demás (no rompe el vídeo DASH/HLS).
+3. AnimeOnsen descarga el ASS con el `Bearer` y lo convierte en `loadLinks`; Anizone descarga el `file` del JSON `vidstackPlayer` con la cookie del episodio.
+4. Huellas: `BUILD v2 cargado - ASS a VTT sin dibujos` (AnimeOnsen), `BUILD v6 cargado - ASS a VTT sin dibujos` (Anizone, además se corrigió el desync build=2 / plugins.json=5).
+
+Se pierden colores/fuentes/animaciones del cartel (limitación de media3), pero desaparece el código `m … l …` y el diálogo queda legible con la ubicación correcta.
+
+**Estado**: versiones AnimeOnsen **2** y Anizone **6** (`build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` pendiente. Balance 0 errores y compilación Kotlin aislada: 0 errores, 14/31 clases. **No compilado con Gradle por regla del repo.**
+Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar ambos y reproducir un episodio con carteles. Esperado: en log `Subtítulo: <lang> -> VTT len=...` / `-> [AniZone] Subtítulo encontrado: ...`, y en pantalla el texto sin el `m 0 0 l ...`, con la posición conservada.

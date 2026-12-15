@@ -14,6 +14,11 @@ import java.net.URLEncoder
 import java.util.zip.GZIPInputStream
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Interceptor
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.MediaType.Companion.toMediaType
 
 class AnimeonsenProvider : MainAPI() {
     override var mainUrl = "https://animeonsen.xyz"
@@ -307,17 +312,17 @@ class AnimeonsenProvider : MainAPI() {
                 res.uri.subtitles?.forEach { (langPrefix, subUrl) ->
                     val langName = res.metadata.subtitles?.get(langPrefix) ?: langPrefix
                     val finalSubUrl = "${subUrl}?format=ass&t=${System.currentTimeMillis()}"
-                    subtitleCallback.invoke(
-                        newSubtitleFile(langName, finalSubUrl) {
-                            this.headers = mapOf(
-                                "Authorization" to "Bearer $token",
-                                "Origin" to "https://www.animeonsen.xyz",
-                                "Referer" to "https://www.animeonsen.xyz/",
-                                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-                            )
-                        }
-                    )
-                    Log.d(TAG, "Logs: Subtítulo: $langName")
+                    val vtt = try {
+                        val subResp = app.get(finalSubUrl, headers = cdnHeaders, timeout = 20L)
+                        AssVtt.convert(subResp.text)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Logs: No se pudo convertir subtítulo $langName: ${e.message}")
+                        return@forEach
+                    }
+                    val fake = "$mainUrl/__assvtt/${langPrefix}.vtt"
+                    AssVtt.cache[fake] = vtt
+                    subtitleCallback.invoke(newSubtitleFile(langName, fake))
+                    Log.d(TAG, "Logs: Subtítulo: $langName -> VTT len=${vtt.length}")
                 }
 
                 callback(
@@ -342,6 +347,22 @@ class AnimeonsenProvider : MainAPI() {
         } catch (e: Exception) {
             Log.e(TAG, "Logs Error Crítico loadLinks: ${e.message}")
             false
+        }
+    }
+
+    override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor = Interceptor { chain ->
+        val url = chain.request().url.toString()
+        val vtt = AssVtt.cache[url]
+        if (vtt != null) {
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(vtt.toResponseBody("text/vtt; charset=utf-8".toMediaType()))
+                .build()
+        } else {
+            chain.proceed(chain.request())
         }
     }
 
