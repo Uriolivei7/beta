@@ -654,6 +654,7 @@ class AnizoneProvider : MainAPI() {
         val url = chain.request().url.toString()
         val vtt = AssVtt.cache[url]
         if (vtt != null) {
+            Log.d("AniZoneSub", "VTT servido len=${vtt.length}: ${url.take(100)}")
             Response.Builder()
                 .request(chain.request())
                 .protocol(Protocol.HTTP_1_1)

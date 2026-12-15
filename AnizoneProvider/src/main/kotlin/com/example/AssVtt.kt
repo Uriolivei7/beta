@@ -37,7 +37,7 @@ object AssVtt {
 
     fun convert(ass: String): String {
         if (!ass.contains("Dialogue:")) return ass
-        val cues = ArrayList<Triple<Long, Long, String>>()
+        val cues = ArrayList<Triple<Long, Long, Pair<String, Int>>>()
         for (line in ass.lines()) {
             if (!line.startsWith("Dialogue:")) continue
             val parts = line.split(",", limit = 10)
@@ -74,12 +74,26 @@ object AssVtt {
             var text = raw
             if (italic) text = "<i>$text</i>"
             if (bold) text = "<b>$text</b>"
-            if (an != 2) text = "{$an}$text"
-            cues.add(Triple(start, end, text))
+            cues.add(Triple(start, end, Pair(text, an)))
         }
         val sb = StringBuilder("WEBVTT\n\n")
-        for ((s, e, t) in cues.sortedBy { it.first }) {
-            sb.append(fmt(s)).append(" --> ").append(fmt(e)).append('\n').append(t).append("\n\n")
+        for ((s, e, cue) in cues.sortedBy { it.first }) {
+            // El fixSubtitleAlignment de CloudStream a veces imprime {anN}
+            // como texto literal. Usamos cue settings VTT estándar: la fila
+            // (arriba/medio/abajo) según el numpad ASS y la alineación.
+            val row = when (cue.second) {
+                1, 2, 3 -> "line:0%"
+                4, 5, 6 -> "line:50%"
+                else -> "line:100%"
+            }
+            val col = when (cue.second) {
+                1, 4, 7 -> " align:start"
+                3, 6, 9 -> " align:end"
+                else -> ""
+            }
+            sb.append(fmt(s)).append(" --> ").append(fmt(e))
+                .append(' ').append(row).append(col).append('\n')
+                .append(cue.first).append("\n\n")
         }
         return sb.toString()
     }

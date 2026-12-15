@@ -5733,3 +5733,19 @@ Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradl
 Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
 
 - **Pendiente en dispositivo**: instalar y (1) confirmar que cada episodio muestra su propio subtítulo; (2) si los episodios siguen vacíos, pegar las líneas `AniZone` desde `load: url=` hasta `found N episodes from x-data` / `no episodes x-data found`, y `loadLinks` desde `-> Iniciando loadLinks`.
+
+## AnimeOnsen v4 / Anizone v8 — {anN} visible: usar cue settings VTT (15 Dic 2026)
+
+**Log del usuario (v3/v7)**: las URLs de subtítulos ya son únicas por episodio (`..._video_4_es-LA.vtt` / `..._video_5_es-LA.vtt`, `..._dhzhneau_4_5.vtt` / `..._5_5.vtt`) → el fix de caché funciona. Pero:
+- En Onsen el `{anN}` que `AssVtt.convert` anteponía al texto se ve **literalmente** (`{an9}...`) y todo queda amontonado abajo; antes, con ASS directo, media3 sí respetaba la posición del `\an`.
+- En Anizone se emiten los `SubtitleFile` y `setPreferredSubtitles init` apunta al `.vtt`, pero el usuario no ve subtítulos.
+
+**Fix (`AssVtt.kt` en ambos módulos)**:
+1. Ya **no se escribe `{anN}` en el texto**. En su lugar la línea de tiempo lleva cue settings VTT estándar: `line:0%` (arriba, an1-3), `line:50%` (medio, an4-6), `line:100%` (abajo, an7-9) y `align:start/end` según la columna del numpad ASS. Así no aparece el marcador como texto y la posición viaja en la propia cue.
+2. `cues` pasa a `Triple<Long, Long, Pair<String, Int>>` (texto + numpad) y se ordena por tiempo.
+3. Añadido log en ambos `getVideoInterceptor`: `VTT servido len=...` para confirmar que CloudStream pide la URL falsa (en Anizone no se veía).
+
+**Estado**: versiones AnimeOnsen **4** / Anizone **8** (`build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` pendiente. Balance 0 errores; Kotlin aislado 0 errores (14/31 clases). **No compilado con Gradle por regla del repo.**
+Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: verificar que ya no aparece `{anN}` en el texto y que los carteles vuelven arriba/medio según el ASS. Si CloudStream ignora `line:`, se evaluará volver a ASS directo en Onsen (que conservaba posición, aunque con los números del dibujo). En Anizone, confirmar si aparece `VTT servido len=...`; si no aparece, el interceptor no está recibiendo las peticiones de subtítulo y habrá que servirlos por un proxy local.

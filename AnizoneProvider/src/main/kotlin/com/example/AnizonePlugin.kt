@@ -8,7 +8,7 @@ import android.util.Log
 @CloudstreamPlugin
 class AnizonePlugin: Plugin() {
     override fun load(context: Context) {
-        Log.i("AniZone", "BUILD v7 cargado - subtitulos por episodio + log x-data")
+        Log.i("AniZone", "BUILD v8 cargado - VTT con cue settings")
         registerMainAPI(AnizoneProvider())
     }
 }
