@@ -8,7 +8,7 @@ import android.util.Log
 @CloudstreamPlugin
 class AnimeonsenPlugin: Plugin() {
     override fun load(context: Context) {
-        Log.i("AnimeOnsen", "BUILD v2 cargado - ASS a VTT sin dibujos")
+        Log.i("AnimeOnsen", "BUILD v3 cargado - subtitulos por episodio")
         registerMainAPI(AnimeonsenProvider())
     }
 }

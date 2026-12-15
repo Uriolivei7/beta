@@ -138,6 +138,7 @@ class AnizoneProvider : MainAPI() {
                 }
             } catch (_: Exception) {}
         }
+        Log.w("AniZone", "findEpisodesXData: no pages.anime-detail (${candidates.count()} candidatos)")
         return null
     }
 
@@ -609,14 +610,16 @@ class AnizoneProvider : MainAPI() {
                     val vtt = try {
                         val subResp = app.get(file, headers = mapOf(
                             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                            "Referer" to episodeUrl
+                            "Referer" to episodeUrl,
+                            "Cookie" to cookie.map { "${it.key}=${it.value}" }.joinToString("; ")
                         ))
                         AssVtt.convert(subResp.text)
                     } catch (e: Exception) {
-                        Log.w("AniZoneSub", "No se pudo convertir subtítulo: ${e.message}")
+                        Log.w("AniZoneSub", "No se pudo convertir subtítulo: ${e.message}; se emite el original")
+                        subtitleCallback.invoke(newSubtitleFile(label, file))
                         continue
                     }
-                    val fake = "$mainUrl/__assvtt/$i.vtt"
+                    val fake = "$mainUrl/__assvtt/${episodeUrl.replace(Regex("[^A-Za-z0-9]"), "_").take(80)}_$i.vtt"
                     AssVtt.cache[fake] = vtt
                     subtitleCallback.invoke(newSubtitleFile(label, fake))
                 }

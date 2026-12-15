@@ -319,7 +319,7 @@ class AnimeonsenProvider : MainAPI() {
                         Log.w(TAG, "Logs: No se pudo convertir subtítulo $langName: ${e.message}")
                         return@forEach
                     }
-                    val fake = "$mainUrl/__assvtt/${langPrefix}.vtt"
+                    val fake = "$mainUrl/__assvtt/${cleanPath.replace('/', '_')}_${langPrefix}.vtt"
                     AssVtt.cache[fake] = vtt
                     subtitleCallback.invoke(newSubtitleFile(langName, fake))
                     Log.d(TAG, "Logs: Subtítulo: $langName -> VTT len=${vtt.length}")

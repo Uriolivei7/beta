@@ -5716,3 +5716,20 @@ Se pierden colores/fuentes/animaciones del cartel (limitación de media3), pero 
 Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
 
 - **Pendiente en dispositivo**: instalar ambos y reproducir un episodio con carteles. Esperado: en log `Subtítulo: <lang> -> VTT len=...` / `-> [AniZone] Subtítulo encontrado: ...`, y en pantalla el texto sin el `m 0 0 l ...`, con la posición conservada.
+
+## AnimeOnsen v3 / Anizone v7 — subtítulos por episodio + diagnóstico de episodios (13 Dic 2026)
+
+**Reporte del usuario tras el convertidor ASS→VTT**:
+1. En AnimeOnsen el subtítulo mostrado era **de otro episodio**.
+2. En Anizone no salían los subtítulos y los episodios de "Jujutsu Kaisen: The Culling Game" salían vacíos.
+
+**Causa 1 (subtítulo de otro episodio)**: la URL falsa era `__assvtt/${langPrefix}.vtt` — igual para todos los episodios con el mismo idioma — y CloudStream reutilizaba el VTT cacheado. Fix: la clave incluye el episodio (`cleanPath` en AnimeOnsen, `episodeUrl` en Anizone).
+
+**Causa 2 (Anizone sin subtítulos)**: el `app.get(file)` del ASS no mandaba la **Cookie** del episodio y, si fallaba, se hacía `continue` (sin subtítulo). Fix: se envían las cookies del `webReq` y en caso de error se **emite la URL original** (fail-open) en vez de descartar.
+
+**Episodios vacíos**: verificado desde PC que `https://anizone.to/anime/tcqul04r` (The Culling Game) entrega `pages.anime-detail` con `items: JSON.parse('...')` y el parser obtiene **24 episodios** (episodio 4 = "Curse Womb Must Die"). Es decir, el sitio y el parser están bien; hace falta el log del dispositivo para ver dónde se pierde. Añadido `findEpisodesXData: no pages.anime-detail (N candidatos)` para diagnosticar.
+
+**Estado**: versiones AnimeOnsen **3** / Anizone **7** (`build.gradle.kts` + `plugins.json`, 86 entradas); `fileSize` pendiente. Balance 0 errores; Kotlin aislado 0 errores (14/31 clases). **No compilado con Gradle por regla del repo.**
+Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar y (1) confirmar que cada episodio muestra su propio subtítulo; (2) si los episodios siguen vacíos, pegar las líneas `AniZone` desde `load: url=` hasta `found N episodes from x-data` / `no episodes x-data found`, y `loadLinks` desde `-> Iniciando loadLinks`.
