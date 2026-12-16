@@ -1,5 +1,5 @@
 // use an integer for version numbers
-version = 1
+version = 2
 dependencies {
     implementation("androidx.room:room-ktx:2.8.4")
 }

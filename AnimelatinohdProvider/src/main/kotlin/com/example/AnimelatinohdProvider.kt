@@ -85,20 +85,30 @@ class AnimeLatinoHDProvider : MainAPI() {
     private fun parseRscPayload(html: String): List<SearchResponse> {
         val results = mutableListOf<SearchResponse>()
         return try {
-            val hrefMatches = Regex("\"href\":\"([^\"]*\\/anime\\/[^\"]+)\"").findAll(html)
-            for (match in hrefMatches) {
+            val hrefRe = Regex("\"href\":\"([^\"]*/anime/[^\"]+)\"")
+            for (match in hrefRe.findAll(html)) {
                 val href = match.groupValues[1]
-                val titleMatches = Regex("\"children\":\"([^\"]+)\"").findAll(html)
-                val title = titleMatches.map { it.groupValues[1] }.firstOrNull { it.isNotBlank() && !it.startsWith("/") && !it.startsWith("/") && !it.contains("http") } ?: ""
-                val posterMatches = Regex("\"image\":\"([^\"]+)\"").findAll(html)
-                val poster = posterMatches.map { it.groupValues[1] }.firstOrNull { it.isNotBlank() } ?: ""
-                if (title.isNotBlank()) {
-                    results.add(newTvSeriesSearchResponse(title, "$mainUrl$href", TvType.Anime) {
-                        this.posterUrl = if (poster.startsWith("http")) poster else "https://media.themoviedb.org/t/p/w300$poster"
-                    })
-                }
+                if (href.contains("/ver/")) continue
+                // Buscar título y póster cerca de este href, no globales:
+                // antes se usaba el PRIMER children/image de toda la página
+                // y todos los cards salían con el mismo título/póster.
+                val from = (match.range.first - 700).coerceAtLeast(0)
+                val to = (match.range.last + 700).coerceAtMost(html.length)
+                val win = html.substring(from, to)
+                val title = Regex("\"children\":\"([^\"]+)\"").findAll(win)
+                    .map { it.groupValues[1] }
+                    .firstOrNull { it.isNotBlank() && !it.startsWith("/") && !it.contains("http") }
+                    ?: continue
+                val poster = Regex("\"image\":\"([^\"]+)\"").findAll(win)
+                    .map { it.groupValues[1] }
+                    .firstOrNull { it.isNotBlank() }
+                    ?: ""
+                results.add(newTvSeriesSearchResponse(title, "$mainUrl$href", TvType.Anime) {
+                    this.posterUrl = if (poster.startsWith("http")) poster
+                        else "https://image.tmdb.org/t/p/w300$poster"
+                })
             }
-            results
+            results.distinctBy { it.url }
         } catch (e: Exception) {
             Log.e("AnimeLatinoHD", "Error parsing RSC payload: ${e.message}")
             results
@@ -247,13 +257,19 @@ class AnimeLatinoHDProvider : MainAPI() {
     ): Boolean {
         val html = getHtml(data) ?: return false
 
+        var found = 0
+        val linkCb: (ExtractorLink) -> Unit = { link ->
+            found++
+            callback(link)
+        }
+
         val videoUrlMatches = Regex("\"videoUrlEncrypted\":\"([^\"]+)\"").findAll(html)
         for (match in videoUrlMatches) {
             val videoUrl = match.groupValues[1]
             if (videoUrl.isNotBlank()) {
-                callback(newExtractorLink(
-                    source = "Video",
-                    name = "Video",
+                linkCb(newExtractorLink(
+                    source = name,
+                    name = name,
                     url = videoUrl,
                 ) {
                     this.referer = mainUrl
@@ -267,7 +283,7 @@ class AnimeLatinoHDProvider : MainAPI() {
         for (match in serverUrlMatches) {
             val serverUrl = match.groupValues[1]
             if (serverUrl.isNotBlank()) {
-                loadExtractor(serverUrl, mainUrl, subtitleCallback, callback)
+                loadExtractor(serverUrl, mainUrl, subtitleCallback, linkCb)
             }
         }
 
@@ -276,20 +292,21 @@ class AnimeLatinoHDProvider : MainAPI() {
             val iframe = document.selectFirst("div.VidePlayer_iframeContainer__qIOOy iframe")
             if (iframe != null) {
                 val src = iframe.attr("src")
-                if (src.isNotBlank()) loadExtractor(fixUrl(src), mainUrl, subtitleCallback, callback)
+                if (src.isNotBlank()) loadExtractor(fixUrl(src), mainUrl, subtitleCallback, linkCb)
             }
         }
 
         document.select("button.server-btn").forEach { btn ->
             val serverUrl = btn.attr("data-url")
-            if (serverUrl.isNotBlank()) loadExtractor(serverUrl, mainUrl, subtitleCallback, callback)
+            if (serverUrl.isNotBlank()) loadExtractor(serverUrl, mainUrl, subtitleCallback, linkCb)
         }
 
         document.select("iframe#videoFrame").forEach { iframe ->
             val src = iframe.attr("src")
-            if (src.isNotBlank()) loadExtractor(fixUrl(src), mainUrl, subtitleCallback, callback)
+            if (src.isNotBlank()) loadExtractor(fixUrl(src), mainUrl, subtitleCallback, linkCb)
         }
 
-        return true
+        Log.d("AnimeLatinoHD", "loadLinks -> emitidos=$found")
+        return found > 0
     }
 }

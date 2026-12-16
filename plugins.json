@@ -1628,4 +1628,43 @@
    "iconUrl": "https://netnaija.film/favicon.ico",
    "language": "en",
    "fileSize": 0
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/AnimelatinohdProvider.cs3",
+   "status": 1,
+   "version": 2,
+   "apiVersion": 1,
+   "name": "AnimeLatinoHD",
+   "internalName": "AnimelatinohdProvider",
+   "authors": [
+    "Ranita"
+   ],
+   "description": "https://www.animelatinohd.com/latinos",
+   "tvTypes": [
+    "Anime",
+    "AnimeMovie"
+   ],
+   "iconUrl": "https://www.animelatinohd.com/favicon.ico",
+   "language": "mx",
+   "fileSize": 0
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/AnimeLatinoComProvider.cs3",
+   "status": 1,
+   "version": 1,
+   "apiVersion": 1,
+   "name": "AnimeLatino",
+   "internalName": "AnimeLatinoComProvider",
+   "authors": [
+    "Ranita"
+   ],
+   "description": "https://anime-latino.com/ - Anime y películas en español latino",
+   "tvTypes": [
+    "Anime",
+    "AnimeMovie",
+    "TvSeries"
+   ],
+   "iconUrl": "https://anime-latino.com/wp-content/uploads/2026/11/anime-latino-icono-192x192.png",
+   "language": "mx",
+   "fileSize": 0
   }]

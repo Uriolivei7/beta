@@ -5749,3 +5749,55 @@ Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradl
 Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
 
 - **Pendiente en dispositivo**: verificar que ya no aparece `{anN}` en el texto y que los carteles vuelven arriba/medio según el ASS. Si CloudStream ignora `line:`, se evaluará volver a ASS directo en Onsen (que conservaba posición, aunque con los números del dibujo). En Anizone, confirmar si aparece `VTT servido len=...`; si no aparece, el interceptor no está recibiendo las peticiones de subtítulo y habrá que servirlos por un proxy local.
+
+## AnimelatinohdProvider — revisión del plugin existente (15 Dic 2026 v2)
+
+**Situación**: el usuario pidió revisar `https://www.animelatinohd.com/latinos` y el módulo `AnimelatinohdProvider` que ya tenía en el repo.
+
+**Verificación de red**: desde PC el sitio **sigue con Cloudflare** (`403`, `Just a moment...`, `server: cloudflare`), incluso con Chromium real por CDP (título "Un momento…"). El índice público confirma las rutas `/latinos?page=N`, `/animes/latino`, `/anime/{slug}` y `/ver/{slug}/{ep}`, que coinciden con las del provider. No se pudo ver el HTML real para validar selectores del reproductor.
+
+**Problemas corregidos en el código**:
+1. **No estaba en `plugins.json`** → se añadió la entrada `AnimeLatinoHD` / `AnimelatinohdProvider` (ahora 87 entradas, `fileSize: 0` pendiente).
+2. **`parseRscPayload` usaba el primer `children`/`image` de toda la página** para todos los `/anime/` → todos los cards salían con el mismo título/póster. Ahora se busca título y póster en una ventana de ±700 caracteres alrededor de cada `href`, se corrige la URL de TMDB (`image.tmdb.org`, antes `media.themoviedb.org`) y se deduplica por URL.
+3. **`loadLinks` devolvía `true` siempre y emitía con `source="Video"`** → ahora cuenta los links reales con un callback contador (incluye `loadExtractor`), usa `source = name` y devuelve `found > 0`.
+
+**Estado**: versión **2** (`build.gradle.kts` + `plugins.json`); `fileSize` pendiente. Balance 0 errores y Kotlin aislado 0 errores. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimelatinohdProvider:make --console=plain -q`.
+
+- **Pendiente en dispositivo**: instalar v2 y verificar (1) si `getHtml` loguea `Cloudflare challenge detected` (significa que `CloudflareKiller` no pasó en esa red) o si por el contrario home/search/detalle cargan; (2) si los cards tienen títulos/pósters distintos; (3) si `loadLinks -> emitidos=N` y reproduces. Si el challenge aparece en el dispositivo, hay que decidir si se añade un fallback WebView similar al de otros providers; sin HTML real no se pueden afinar los selectores del player.
+
+## AnimeLatinoComProvider — Plugin nuevo (15 Dic 2026 v1)
+
+**Sitio evaluado**: `https://anime-latino.com/` (el usuario preguntó si era factible).
+
+### Factibilidad verificada (PC)
+- `GET /` → **200, 186 KB, sin challenge** (`title=Anime-Latino.Com - Ver Anime y Películas Online enEspañol Latino HD`). El header `server: cloudflare` aparece, pero **no** hay `Just a moment`/`challenge-platform`: es solo CDN, no WAF bloqueante. (Distinto de `animelatinohd.com`, que sí sigue en challenge.)
+- WordPress con tema **emperor**. Rutas reales confirmadas: `/animes/?estado=emision`, `/animes/`, `/series/`, `/peliculas/`, `/capitulos/`, `/anime/{slug}`, `/pelicula/{slug}`, `/capitulo/{slug}`, `/genero/{slug}/`, `/latinos?page=N`.
+- **API REST propia**: `GET /wp-json/emperor/v1/search?q=<query>` → 200 `{"items":[{"title","url","type","year","thumb","wide"}]}`. El parámetro es **`q`** (`search=` da 400 `rest_missing_callback_param`).
+- Config del tema (`var EMP` en el capítulo): `rest=.../wp-json/emperor/v1/search`, `api=.../wp-json/emperor/v1/`, `ajax=.../wp-admin/admin-ajax.php`.
+
+### Estructura del HTML
+| Parte | Markup |
+|---|---|
+| Cards | `article.emp-card` → `h2.emp-card-title a[href]` (o `a.emp-card-media[href]`), `img[src]` póster, `.emp-card-meta span` año/tipo, `.emp-badge-lang` idioma |
+| Detalle | `h1` título, `meta[property=og:image]` / `img[src*='poster']` póster, `.emp-seo-body p` sinopsis (más completa que `og:description`), `a.emp-chip[href*='/genero/']` tags |
+| Episodios | `ol.emp-ep-list > li[data-emp-ep][data-emp-ep-id]` → `a[href]` capítulo, `.emp-ep-thumb img[src]` póster, `data-emp-ep` nombre |
+| Reproductor | `div[data-emp-fillers]` con **array JSON escapado** (`&quot;`) de URLs + `button.emp-server[data-src]` |
+| Servidores vistos | `byseraguci.com/e/...` (**Byse Frontend** → `ByseHttpExtractor`), `playmogo.com/e/...` (extractor nativo de CS3) |
+
+### Implementación (v1)
+- `getMainPage`: 10 filas (Animes, En emisión, Series, Películas, Últimos capítulos y 5 géneros), paginación `?page=N` y `hasNext` por cantidad de cards/`a[rel=next]`.
+- `search()`: usa la API REST (`?q=`), mapea `Película anime`/`/pelicula/` → `AnimeMovie`, resto → `Anime`.
+- `load()`: capítulo suelto → `MovieLoadResponse` con `data=url`; película → `MovieLoadResponse`; anime/serie → `TvSeriesLoadResponse` con episodios de `ol.emp-ep-list`, season/episodio extraídos del slug `temporada-N-episodio-M`, nombre desde `.emp-ep-title` o `data-emp-ep` (limpiando el prefijo numérico) y póster de `.emp-ep-thumb img`.
+- `loadLinks()`: une `data-emp-fillers` (desescapando `&quot;`) con `button.emp-server[data-src]`, deduplica. Host `byse` → `ByseHttpExtractor` (conteo de sources + subs); resto → `loadExtractor` re-enviando los links con `source = name` y etiqueta `$label [${link.name}]`. Devuelve `found > 0` (antes no existía este conteo en módulos nuevos).
+- `ByseExtractor.kt` copiado de `VeranimeProvider` (autocontenido); se llama directo, **no** se registra como `ExtractorApi`.
+- Huella `BUILD v1 cargado` en `AnimeLatinoComPlugin.load()`.
+
+### Estado
+- Archivos: `AnimeLatinoComProvider/build.gradle.kts`, `src/main/AndroidManifest.xml`, `AnimeLatinoComPlugin.kt`, `AnimeLatinoComProvider.kt`, `ByseExtractor.kt`; `plugins.json` → entrada `AnimeLatino`/`AnimeLatinoComProvider` v1 (ahora 88 entradas, `fileSize: 0` pendiente).
+- Balance 0 errores y Kotlin aislado (jvm-target 11) **0 errores**.
+- Compilación: pendiente por el usuario (**no ejecutada por regla del repo**). Comando: `.\\gradlew.bat :AnimeLatinoComProvider:make --console=plain -q`.
+
+### Pendiente en dispositivo
+- Compilar, subir `.cs3`, actualizar `fileSize`, instalar y probar: home (10 filas, cards con títulos/pósters distintos), búsqueda (`naruto` → 4 resultados reales), detalle de un anime con episodios (p.ej. Doumo, 11 eps), y reproducción de un capítulo.
+- Logs: `adb logcat -s AnimeLatino:V` → `getMainPage <fila> cards=.. items=.. hasNext=..`, `search 'q' -> N`, `load <url> episodios=N`, `loadLinks servidores=N`, `byse sources=N`, `loadExt <label> -> emitted=N`, `loadLinks servidores=N emitidos=N`.
+- Si `byseraguci.com` da 0 sources, revisar si cambió a otro frontend de Byse (el patrón probado en Veranime/Doramasia sigue vigente).
