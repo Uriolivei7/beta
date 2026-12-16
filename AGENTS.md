@@ -5801,3 +5801,24 @@ Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradl
 - Compilar, subir `.cs3`, actualizar `fileSize`, instalar y probar: home (10 filas, cards con títulos/pósters distintos), búsqueda (`naruto` → 4 resultados reales), detalle de un anime con episodios (p.ej. Doumo, 11 eps), y reproducción de un capítulo.
 - Logs: `adb logcat -s AnimeLatino:V` → `getMainPage <fila> cards=.. items=.. hasNext=..`, `search 'q' -> N`, `load <url> episodios=N`, `loadLinks servidores=N`, `byse sources=N`, `loadExt <label> -> emitted=N`, `loadLinks servidores=N emitidos=N`.
 - Si `byseraguci.com` da 0 sources, revisar si cambió a otro frontend de Byse (el patrón probado en Veranime/Doramasia sigue vigente).
+
+## AnimeLatinoComProvider v2 — posters y búsqueda (16 Dic 2026)
+
+**Reporte (log del usuario, v1 en dispositivo)**:
+- Los módulos cargan bien (`BUILD v1 cargado`, `Adding AnimeLatino ... MainAPI`) y `loadLinks` emite correctamente (`servidores=2`, `byse sources=1`, `loadExt Playmogo -> emitted=1`, `emitidos=2`).
+- `getMainPage` traía cards (24 por fila) pero **sin posters**.
+- `search 'one punch' -> 1` y el usuario decía que salía un anime que no correspondía.
+- `AnimelatinohdProvider` sigue con Cloudflare (`Cloudflare challenge detected. Manual WebView solve required.`) — usuario decidió no insistir y continuar solo con `AnimeLatinoCom`.
+
+**Causa raíz 1 (posters)**: `toCard()` y `posterOf()` leían `img.attr("abs:href")`. En un `<img>` el atributo correcto es **`abs:src`**; `abs:href` devuelve vacío → `posterUrl` nunca se asignaba. Corregido en ambos helpers.
+
+**Causa raíz 2 (búsqueda)**: se usaba solo la API `/wp-json/emperor/v1/search?q=` con `Uri.encode` (`%20`) y miniaturas 150x150. El sitio tiene una página de resultados HTML `article.emp-result` con `h2.emp-result-title` y póster 342x513. Verificado en vivo: `?s=one+punch` → 1 resultado, "One Punch Man" (el API también lo devuelve bien); el problema era la falta de póster y no saberse qué título se emitía.
+
+**Fix v2**:
+1. `abs:src` en `toCard` y `posterOf`.
+2. `search()` ahora: (a) parses `article.emp-result` de `/?s=<query>` con `URLEncoder.encode` (espacio → `+`), (b) fallback a la API REST si el HTML falla, (c) filtro de relevancia con `foldText` (quita acentos; todos los tokens del query deben estar en el título, tolerando singular), (d) log con los títulos emitidos: `search 'q' -> N: title1, title2...`.
+3. Versión **2** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\\gradlew.bat :AnimeLatinoComProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y verificar (1) posters en todas las filas del home y en el detalle, (2) `search 'one punch' -> 1: One Punch Man` con póster, (3) que `loadLinks -> emitidos=2` siga reproduciendo igual.

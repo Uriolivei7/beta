@@ -7,6 +7,8 @@ import kotlinx.coroutines.CancellationException
 import org.jsoup.Jsoup
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
+import java.text.Normalizer
 
 class AnimeLatinoComProvider : MainAPI() {
     override var mainUrl = "https://anime-latino.com"
@@ -72,7 +74,7 @@ class AnimeLatinoComProvider : MainAPI() {
             ?: el.selectFirst("img[alt]")?.attr("alt")?.removePrefix("Póster de ")?.trim()
             ?: return null
         if (title.isBlank()) return null
-        val poster = el.selectFirst("img[src]")?.attr("abs:href")?.takeIf { it.isNotBlank() }
+        val poster = el.selectFirst("img[src]")?.attr("abs:src")?.takeIf { it.isNotBlank() }
         val isMovie = href.contains("/pelicula/")
         val type = if (isMovie) TvType.AnimeMovie else fallbackType
         val builder: SearchResponse.() -> Unit = {
@@ -97,47 +99,81 @@ class AnimeLatinoComProvider : MainAPI() {
         return newHomePageResponse(request.name, items, hasNext)
     }
 
+    private fun foldText(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "")
+
     override suspend fun search(query: String): List<SearchResponse> {
         Log.d(TAG, "search '$query'")
-        return try {
-            val resp = app.get(
-                "$mainUrl/wp-json/emperor/v1/search?q=${android.net.Uri.encode(query)}",
-                headers = headers,
-                timeout = 20L
-            )
-            val arr = try {
-                JSONObject(resp.text).optJSONArray("items") ?: JSONArray()
-            } catch (e: Exception) {
-                Log.w(TAG, "search JSON invalido: ${e.message}")
-                JSONArray()
-            }
-            val out = mutableListOf<SearchResponse>()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val title = o.optString("title").trim()
-                val href = o.optString("url").trim()
-                if (title.isBlank() || href.isBlank()) continue
-                val thumb = o.optString("thumb").trim()
-                val isMovie = href.contains("/pelicula/") || o.optString("type").contains("Pel")
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val found = mutableListOf<SearchResponse>()
+
+        // 1) Página HTML de resultados: article.emp-result, póster 342x513 y título real.
+        val doc = getDoc("$mainUrl/?s=$enc")
+        if (doc != null) {
+            for (el in doc.select("article.emp-result")) {
+                val a = el.selectFirst("h2.emp-result-title a")
+                    ?: el.selectFirst("a.emp-result-media[href]") ?: continue
+                val href = a.attr("abs:href").takeIf { it.isNotBlank() } ?: continue
+                val title = el.selectFirst("h2.emp-result-title")?.text()?.trim()
+                    ?: el.selectFirst("img[alt]")?.attr("alt")?.removePrefix("Póster de ")?.trim()
+                    ?: continue
+                if (title.isBlank()) continue
+                val poster = el.selectFirst("a.emp-result-media img[src]")?.attr("abs:src")
+                val isMovie = href.contains("/pelicula/")
                 val type = if (isMovie) TvType.AnimeMovie else TvType.Anime
-                val builder: SearchResponse.() -> Unit = { if (thumb.isNotBlank()) this.posterUrl = thumb }
-                if (isMovie) out.add(newMovieSearchResponse(title, href, type, true, builder))
-                else out.add(newTvSeriesSearchResponse(title, href, type, true, builder))
+                val builder: SearchResponse.() -> Unit = { if (!poster.isNullOrBlank()) this.posterUrl = poster }
+                found.add(if (isMovie) newMovieSearchResponse(title, href, type, true, builder)
+                          else newTvSeriesSearchResponse(title, href, type, true, builder))
             }
-            val res = out.distinctBy { it.url }
-            Log.d(TAG, "search '$query' -> ${res.size}")
-            res
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            Log.w(TAG, "search '$query' fallo: ${e.message}")
-            emptyList()
         }
+
+        // 2) Respaldo: API REST (si el HTML no dio nada o vino con challenge).
+        if (found.isEmpty()) {
+            try {
+                val resp = app.get(
+                    "$mainUrl/wp-json/emperor/v1/search?q=$enc",
+                    headers = headers,
+                    timeout = 20L
+                )
+                val arr = try {
+                    JSONObject(resp.text).optJSONArray("items") ?: JSONArray()
+                } catch (e: Exception) {
+                    Log.w(TAG, "search JSON invalido: ${e.message}")
+                    JSONArray()
+                }
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val title = o.optString("title").trim()
+                    val href = o.optString("url").trim()
+                    if (title.isBlank() || href.isBlank()) continue
+                    val thumb = o.optString("thumb").trim()
+                    val isMovie = href.contains("/pelicula/") || o.optString("type").contains("Pel")
+                    val type = if (isMovie) TvType.AnimeMovie else TvType.Anime
+                    val builder: SearchResponse.() -> Unit = { if (thumb.isNotBlank()) this.posterUrl = thumb }
+                    found.add(if (isMovie) newMovieSearchResponse(title, href, type, true, builder)
+                              else newTvSeriesSearchResponse(title, href, type, true, builder))
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "search API fallo: ${e.message}")
+            }
+        }
+
+        // 3) Relevancia: todos los tokens deben aparecer en el título (tolerando singular).
+        val tokens = query.split(Regex("\\s+")).map { foldText(it) }.filter { it.length >= 2 }
+        val relevant = if (tokens.isEmpty()) found else found.filter { r ->
+            val t = foldText(r.name)
+            tokens.all { tok -> t.contains(tok) || (tok.length > 3 && t.contains(tok.dropLast(1))) }
+        }
+        val out = (if (relevant.isNotEmpty()) relevant else found).distinctBy { it.url }
+        Log.d(TAG, "search '$query' -> ${out.size}: ${out.take(8).joinToString { it.name }}")
+        return out
     }
 
     private fun posterOf(doc: org.jsoup.nodes.Document): String? {
         val candidates = listOfNotNull(
-            doc.selectFirst(".emp-hero-poster img[src]")?.attr("abs:href"),
-            doc.selectFirst("img[src*='poster']")?.attr("abs:href"),
+            doc.selectFirst(".emp-hero-poster img[src]")?.attr("abs:src"),
+            doc.selectFirst("img[src*='poster']")?.attr("abs:src"),
             doc.selectFirst("meta[property=og:image]")?.attr("content"),
         )
         return candidates.firstOrNull {
