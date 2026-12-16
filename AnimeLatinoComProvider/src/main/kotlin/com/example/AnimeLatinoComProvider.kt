@@ -28,7 +28,6 @@ class AnimeLatinoComProvider : MainAPI() {
         "/animes/?estado=emision" to "En emisión",
         "/series/" to "Series",
         "/peliculas/" to "Películas",
-        "/capitulos/" to "Últimos capítulos",
         "/genero/accion/" to "Acción",
         "/genero/aventura/" to "Aventura",
         "/genero/comedia/" to "Comedia",
@@ -215,13 +214,23 @@ class AnimeLatinoComProvider : MainAPI() {
         val episodes = mutableListOf<Episode>()
         for (li in doc.select("ol.emp-ep-list > li[data-emp-ep]")) {
             val href = li.selectFirst("a[href]")?.attr("abs:href") ?: continue
-            val raw = li.selectFirst(".emp-ep-title")?.text()?.trim()
-                ?: li.attr("data-emp-ep").trim()
-            val name = raw.replace(Regex("^\\d+\\s*"), "").ifBlank { "Episodio ${episodes.size + 1}" }
             val seasonEp = Regex("temporada-(\\d+)-episodio-(\\d+)").find(href)
             val season = seasonEp?.groupValues?.get(1)?.toIntOrNull() ?: 1
             val epNum = seasonEp?.groupValues?.get(2)?.toIntOrNull() ?: (episodes.size + 1)
-            val epPoster = li.selectFirst(".emp-ep-thumb img[src]")?.attr("abs:href")
+            // La web trae "Episodio 01 – El hombre más fuerte"; queremos solo el nombre.
+            val strong = li.selectFirst(".emp-ep-info strong")?.text()?.trim()
+            val fromStrong = strong?.replace(
+                Regex("^Episodio\\s*\\d+\\s*[–-]\\s*", RegexOption.IGNORE_CASE), ""
+            )?.trim()
+            val name = when {
+                !fromStrong.isNullOrBlank() -> fromStrong
+                else -> {
+                    val alt = li.selectFirst(".emp-ep-thumb img[alt]")?.attr("alt")?.trim()
+                    val fromAlt = alt?.substringAfterLast(":")?.trim()
+                    if (!fromAlt.isNullOrBlank() && fromAlt != alt) fromAlt else "Episodio $epNum"
+                }
+            }
+            val epPoster = li.selectFirst(".emp-ep-thumb img[src]")?.attr("abs:src")
             episodes.add(newEpisode(href) {
                 this.name = name
                 this.season = season

@@ -5822,3 +5822,25 @@ Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradl
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\\gradlew.bat :AnimeLatinoComProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y verificar (1) posters en todas las filas del home y en el detalle, (2) `search 'one punch' -> 1: One Punch Man` con póster, (3) que `loadLinks -> emitidos=2` siga reproduciendo igual.
+
+## AnimeLatinoComProvider v3 — ajustes de main/episodios (16 Dic 2026)
+
+**Reporte del usuario (v2 verificado en dispositivo)**: posters y búsqueda corregidos (`search 'one punch' -> 1: One Punch Man`, posters en home y search, `load One Punch Man episodios=36`, `loadLinks servidores=7 emitidos=2`). Pidió tres ajustes:
+1. Quitar la fila "Últimos capítulos" del home (no la necesita).
+2. Agregar posters a los episodios.
+3. Nombre del episodio: solo el título real; si no tiene nombre, `Episodio x` (antes salía `episodio 01 El hombre más fuerte`).
+
+**Verificado en HTML real** (`/anime/one-punch-man/`): cada `li[data-emp-ep]` trae
+- `.emp-ep-info strong` = `Episodio 01 – El hombre más fuerte`
+- `.emp-ep-thumb img[src]` = póster 480x270 y `img[alt]` = `One Punch Man – Temporada 1 Episodio 1: El hombre más fuerte`.
+
+**Fix v3**:
+1. `mainPageOf` ya no incluye `/capitulos/ to "Últimos capítulos"`.
+2. Póster del episodio: `img[src]` con `attr("abs:src")` (mismo bug de `abs:href` corregido en v2 para cards/detalle).
+3. Nombre: se limpia `^Episodio\s*\d+\s*[–-]\s*` del `strong`; si no hay `strong`, se toma lo después de `:` en el `img[alt]`; si nada, `Episodio $epNum`. Verificado: `Episodio 01 – El hombre más fuerte` → `El hombre más fuerte`.
+4. Huella del plugin: `BUILD v3 cargado - sin 'Ultimos capitulos', posters y nombres de episodio` (la v2 instalada seguía mostrando `BUILD v1 cargado` porque no se había actualizado la cadena).
+5. Versión **3** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeLatinoComProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y confirmar: huella `BUILD v3 cargado`, 9 filas en el home (sin "Últimos capítulos"), episodios con póster y nombres como `El hombre más fuerte`. La reproducción no se tocó (`loadLinks ... emitidos=2` debe seguir igual).
