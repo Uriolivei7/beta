@@ -5900,3 +5900,20 @@ Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradl
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar v10 y reproducir Tomb Raider King EP4. Si aún falla, pegar todas las líneas `AniZoneSub` desde `loadLinks START` hasta `FIN` (o hasta el `return false`): eso distinguirá entre HTTP/red, `SIN player`, `regex`, `master vacío` o emisión correcta.
+
+## AnizoneProvider v11 — timeouts 524 y fallback HTML plano (17 Dic 2026)
+
+**Log del usuario (v10 en dispositivo)**: `BUILD v10 cargado`; `search 'raider'` se repetía (3 intentos en ~45 s) y terminaba `found 0 items via URL x-data`; `sortAnimeLatest` daba `Value error ... String cannot be converted to JSONObject` y `timeout`; `getMainPage` daba `Fallo al procesar LiveWire ... timeout`. El usuario confirmó que la web funciona perfecto.
+
+**Diagnóstico (medido en PC)**: `/anime` (HTML plano) responde **200** con `items: JSON.parse(...)` de **24 items** + `nextCursor`/`hasMore`; en cambio `/anime?search=raider`, `?search=lucas`, `?type=1/2` y `?sort=release-desc` responden **524/502** de Cloudflare (timeout al origen). Es el servidor del sitio, no el parseo: el mismo HTML plano que usa el browser trae los datos.
+
+**Fix v11 (`AnizoneProvider.kt`)**:
+1. Timeouts explícitos de **45 s** en `initializeLiveWire`, `liveWireBuilder` (POST `/livewire/update`), `search`, `load`, `findEnglishTitle` y `loadLinks` (antes no había timeout explícito).
+2. `initializeLiveWire` ya NO llama a `sortAnimeLatest()`: ese POST extra (que daba los errores de JSON/timeout) solo ordenaba el home y no aporta contenido.
+3. `search()`: query con `URLEncoder.encode`, 2 intentos con log `intento N HTTP=<code> len=<n> items=<n>`, y si sigue en 0, **fallback local** sobre `/anime` (HTML plano cacheado) filtrando por tokens del título con `foldAz` (sin acentos). Log `search: fallback catalogo -> N`.
+4. `getMainPage()`: si Livewire falla o no devuelve items, usa el mismo fallback `fetchPlainItems("$mainUrl/anime")`. Log `getMainPage <fila> -> N items (live=true/false)`.
+5. Huella `BUILD v11 cargado - timeouts 45s + fallback HTML plano`. Versión **11** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar v11 y probar home + búsqueda (`raider` → Tomb Raider King via fallback). Logs `adb logcat -s AniZone:V AniZoneSub:V`: esperar `getMainPage ... (live=false)` con items > 0 y `search: fallback catalogo -> 1`. Los episodios/player no se tocaron (v10 sigue vigente).
