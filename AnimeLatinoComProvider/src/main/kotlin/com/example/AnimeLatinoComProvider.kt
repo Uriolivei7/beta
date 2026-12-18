@@ -16,7 +16,7 @@ class AnimeLatinoComProvider : MainAPI() {
     override var lang = "mx"
     override val hasMainPage = true
     override val hasDownloadSupport = true
-    override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.TvSeries)
+    override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie)
 
     companion object {
         private const val TAG = "AnimeLatino"
@@ -106,7 +106,6 @@ class AnimeLatinoComProvider : MainAPI() {
         val enc = URLEncoder.encode(query, "UTF-8")
         val found = mutableListOf<SearchResponse>()
 
-        // 1) Página HTML de resultados: article.emp-result, póster 342x513 y título real.
         val doc = getDoc("$mainUrl/?s=$enc")
         if (doc != null) {
             for (el in doc.select("article.emp-result")) {
@@ -126,7 +125,6 @@ class AnimeLatinoComProvider : MainAPI() {
             }
         }
 
-        // 2) Respaldo: API REST (si el HTML no dio nada o vino con challenge).
         if (found.isEmpty()) {
             try {
                 val resp = app.get(
@@ -158,7 +156,6 @@ class AnimeLatinoComProvider : MainAPI() {
             }
         }
 
-        // 3) Relevancia: todos los tokens deben aparecer en el título (tolerando singular).
         val tokens = query.split(Regex("\\s+")).map { foldText(it) }.filter { it.length >= 2 }
         val relevant = if (tokens.isEmpty()) found else found.filter { r ->
             val t = foldText(r.name)
@@ -184,7 +181,6 @@ class AnimeLatinoComProvider : MainAPI() {
         Log.d(TAG, "load $url")
         val doc = getDoc(url) ?: return null
 
-        // Capítulo suelto: se reproduce directamente desde loadLinks.
         if (url.contains("/capitulo/")) {
             val title = doc.selectFirst("h1")?.text()?.trim()
                 ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
@@ -217,7 +213,7 @@ class AnimeLatinoComProvider : MainAPI() {
             val seasonEp = Regex("temporada-(\\d+)-episodio-(\\d+)").find(href)
             val season = seasonEp?.groupValues?.get(1)?.toIntOrNull() ?: 1
             val epNum = seasonEp?.groupValues?.get(2)?.toIntOrNull() ?: (episodes.size + 1)
-            // La web trae "Episodio 01 – El hombre más fuerte"; queremos solo el nombre.
+
             val strong = li.selectFirst(".emp-ep-info strong")?.text()?.trim()
             val fromStrong = strong?.replace(
                 Regex("^Episodio\\s*\\d+\\s*[–-]\\s*", RegexOption.IGNORE_CASE), ""

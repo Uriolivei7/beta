@@ -9,8 +9,10 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.net.URI
+import java.text.Normalizer
 
 data class PmResolvedServer(
     val url: String,
@@ -111,6 +113,55 @@ class PelismasterProvider : MainAPI() {
         return PROMO_RE.replace(s, "").trim().takeIf { it.isNotBlank() }
     }
 
+    private suspend fun getDoc(url: String, label: String, timeoutSec: Long = 40L): Document? {
+        return try {
+            val resp = app.get(url, timeout = timeoutSec)
+            val body = resp.text
+            if (resp.code !in 200..299) {
+                Log.w(TAG, "$label HTTP ${resp.code} (body=${body.length}B) $url")
+                null
+            } else if (body.isBlank()) {
+                Log.w(TAG, "$label respuesta vacía (HTTP ${resp.code}) $url")
+                null
+            } else {
+                Jsoup.parse(body, url)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "$label error: ${e.javaClass.simpleName}: ${e.message}")
+            null
+        }
+    }
+
+    private fun foldText(s: String): String =
+        Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+
+    private fun matchesQuery(title: String, tokens: List<String>): Boolean {
+        val t = foldText(title)
+        return tokens.all { tok -> t.contains(tok) || (tok.length > 3 && t.contains(tok.dropLast(1))) }
+    }
+
+    /** Fallback para cuando el origen devuelve 522: filtra los listados cacheados. */
+    private suspend fun localSearch(query: String): List<SearchResponse> {
+        val tokens = query.split(Regex("\\s+")).map { foldText(it) }.filter { it.length >= 2 }
+        if (tokens.isEmpty()) return emptyList()
+        val urls = listOf(
+            "$mainUrl/movies", "$mainUrl/movies/page/2",
+            "$mainUrl/series", "$mainUrl/series/page/2",
+        )
+        val docs = urls.amap { u -> getDoc(u, "local", 12L) }
+        val out = ArrayList<SearchResponse>()
+        val seen = HashSet<String>()
+        for (doc in docs) {
+            if (doc == null) continue
+            for (c in parseCards(doc)) {
+                if (matchesQuery(c.name, tokens) && seen.add(c.url)) out.add(c)
+            }
+        }
+        return out
+    }
+
     private fun parseCards(doc: Document): List<SearchResponse> =
         doc.select("a.cd[href]").mapNotNull { a ->
             val href = a.attr("href")
@@ -129,7 +180,7 @@ class PelismasterProvider : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse? {
         if (page > 1) return null
         return try {
-            val doc = app.get(request.data, timeout = 40L).document
+            val doc = getDoc(request.data, "getMainPage '${request.name}'") ?: return null
             val items = parseCards(doc)
             Log.d(TAG, "getMainPage '${request.name}': ${items.size} items")
             if (items.isEmpty()) null else newHomePageResponse(HomePageList(request.name, items, true), false)
@@ -146,13 +197,19 @@ class PelismasterProvider : MainAPI() {
         if (q.isBlank()) return emptyList()
         return try {
             val urls = (1..SEARCH_PAGES).map { p -> "$mainUrl/search?q=${enc(q)}&page=$p" }
-            val docs = urls.amap { u -> app.get(u, timeout = 40L).document }
+            val docs = urls.amap { u -> getDoc(u, "search") }
             val out = ArrayList<SearchResponse>()
             val seen = HashSet<String>()
             for (doc in docs) {
+                if (doc == null) continue
                 for (c in parseCards(doc)) {
                     if (seen.add(c.url)) out.add(c)
                 }
+            }
+            if (out.isEmpty()) {
+                val local = localSearch(q)
+                Log.d(TAG, "search '$q' -> ${local.size} (fallback listados cacheados)")
+                return local
             }
             Log.d(TAG, "search '$q' -> ${out.size}")
             out
@@ -168,11 +225,15 @@ class PelismasterProvider : MainAPI() {
         val u = url.trim()
         if (u.isBlank()) return null
         return try {
-            val doc = app.get(u, timeout = 40L).document
+            val doc = getDoc(u, "load") ?: return null
             val title = cleanTitle(
                 doc.selectFirst("meta[property=og:title]")?.attr("content")
                     ?: doc.selectFirst("h1")?.text()
             )
+            if (title.isBlank()) {
+                Log.w(TAG, "load '$u' sin título (HTML inesperado o vacío)")
+                return null
+            }
             val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")
             val plot = cleanPlot(jsonLdDescription(doc) ?: doc.selectFirst("meta[property=og:description]")?.attr("content"))
             val year = doc.selectFirst("p.meta a[href*='/year/']")?.text()?.trim()?.toIntOrNull()
@@ -217,14 +278,7 @@ class PelismasterProvider : MainAPI() {
         
         val pages = seasonHrefs.amap { href ->
             val season = Regex("/season/(\\d+)").find(href)?.groupValues?.get(1)?.toIntOrNull() ?: 1
-            val doc = try {
-                if (href == seriesUrl) firstDoc else app.get(fixUrl(href), timeout = 40L).document
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "temporada $season fallo: ${e.message}")
-                null
-            }
+            val doc = if (href == seriesUrl) firstDoc else getDoc(fixUrl(href), "temporada $season")
             season to doc
         }
         val eps = ArrayList<Episode>()
@@ -271,7 +325,7 @@ class PelismasterProvider : MainAPI() {
     ): Boolean {
         Log.d(TAG, "Solicitando links para: $data")
         return try {
-            val doc = app.get(data, timeout = 40L).document
+            val doc = getDoc(data, "loadLinks") ?: return false
             val rawEmbed = doc.selectFirst("[data-embed]")?.attr("data-embed")
             if (rawEmbed.isNullOrBlank()) {
                 Log.e(TAG, "No se encontro el player (data-embed)")

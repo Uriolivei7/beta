@@ -511,7 +511,7 @@ class AnizoneProvider : MainAPI() {
         val episodes = if (allEpiItems.isNotEmpty()) {
             allEpiItems.map { item ->
                 val slug = item.optString("slug", "")
-                val url = item.optString("url", "")
+                val url = item.optString("url", "").replace("http://", "https://")
                 val titleList = item.optJSONObject("title_list")
                 val epTitle = titleList?.optString("1")?.takeIf { it.isNotBlank() }
                     ?: item.optString("title", "").ifBlank { null }
@@ -570,46 +570,75 @@ class AnizoneProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val parts = data.split("|||")
-        val episodeUrl = parts[0]
+        // El sitio entrega las URLs de episodios en http://; en redes móviles el
+        // puerto 80 puede ser interceptado. Forzamos https antes de pedir la página.
+        val episodeUrl = parts[0].trim().replace(
+            Regex("^http://", RegexOption.IGNORE_CASE), "https://"
+        )
 
-        Log.d("AniZoneSub", "-> Iniciando loadLinks para: $episodeUrl")
+        Log.d("AniZoneSub", "-> loadLinks START data=$data episode=$episodeUrl")
 
-        val webReq = app.get(episodeUrl)
+        val webReq = try {
+            app.get(episodeUrl)
+        } catch (e: Exception) {
+            Log.e("AniZoneSub", "loadLinks GET fallo: ${e.javaClass.simpleName}: ${e.message}")
+            return false
+        }
+        val html = webReq.text
         val web = webReq.document
         val cookie = webReq.cookies
+        val isChallenge = html.contains("Just a moment", true) ||
+            html.contains("challenge-platform", true) || html.contains("cf-chl", true)
+        Log.d("AniZoneSub", "loadLinks HTTP=${webReq.code} len=${html.length} challenge=$isChallenge cookies=${cookie.size}")
+
         val sourceName = web.selectFirst("div:containsOwn(Source:)")?.nextElementSibling()?.text() ?: "Web"
-        val playerData = web.select("[x-data]").firstOrNull { it.attr("x-data").contains("vidstackPlayer") }
-            ?.attr("x-data") ?: return false
+        val xdCandidates = web.select("[x-data]").map { it.attr("x-data") }
+        val playerData = xdCandidates.firstOrNull { it.contains("vidstackPlayer") }
+            ?: xdCandidates.firstOrNull { it.contains("JSON.parse(") }
+        if (playerData.isNullOrBlank()) {
+            Log.w("AniZoneSub", "loadLinks SIN player: xdata=${xdCandidates.size} " +
+                "muestras=${xdCandidates.take(3).map { it.take(80) }}")
+            return false
+        }
         val rawJson = Regex("vidstackPlayer\\(JSON\\.parse\\('(.*?)'\\)\\)", setOf(RegexOption.DOT_MATCHES_ALL))
-            .find(playerData)?.groupValues?.getOrNull(1) ?: return false
-        val masterUrl = try {
-            JSONObject(unescapeJsString(rawJson)).optString("src")
+            .find(playerData)?.groupValues?.getOrNull(1)
+            ?: Regex("JSON\\.parse\\('(.*?)'\\)", setOf(RegexOption.DOT_MATCHES_ALL))
+                .find(playerData)?.groupValues?.getOrNull(1)
+        if (rawJson.isNullOrBlank()) {
+            Log.w("AniZoneSub", "loadLinks regex JSON no matcheo (playerData len=${playerData.length}): ${playerData.take(120)}")
+            return false
+        }
+        val parsed = try {
+            JSONObject(unescapeJsString(rawJson))
         } catch (e: Exception) {
-            Log.e("AniZoneSub", "Error parseando vidstackPlayer JSON: ${e.message}")
-            ""
+            Log.e("AniZoneSub", "loadLinks JSON parse fallo: ${e.javaClass.simpleName}: ${e.message}")
+            null
+        } ?: return false
+        val masterUrl = parsed.optString("src").trim()
+        Log.d("AniZoneSub", "loadLinks Source=$sourceName master=${masterUrl.take(90)}")
+        if (masterUrl.isBlank()) {
+            Log.w("AniZoneSub", "loadLinks master vacío (keys=${parsed.keys().asSequence().take(8).toList()})")
+            return false
         }
 
-        Log.d("AniZoneSub", "-> Source: $sourceName, M3U8: $masterUrl")
-
-        if (masterUrl.isBlank()) return false
-
+        var subsCount = 0
         try {
-            val subs = JSONObject(unescapeJsString(rawJson)).optJSONArray("subtitles")
+            val subs = parsed.optJSONArray("subtitles")
             if (subs != null) {
                 for (i in 0 until subs.length()) {
                     val s = subs.getJSONObject(i)
                     val file = s.optString("file").ifBlank { continue }
-                    Log.d("AniZoneSub", "-> [AniZone] Subtítulo encontrado: ${s.optString("title")}")
                     subtitleCallback.invoke(
                         newSubtitleFile(
                             s.optString("title").ifBlank { s.optString("language") },
                             file
                         )
                     )
+                    subsCount++
                 }
             }
         } catch (e: Exception) {
-            Log.e("AniZoneSub", "Error parseando subtítulos: ${e.message}")
+            Log.w("AniZoneSub", "loadLinks subs error: ${e.javaClass.simpleName}: ${e.message}")
         }
 
         val baseHeaders = mapOf(
@@ -631,6 +660,7 @@ class AnizoneProvider : MainAPI() {
                 this.headers = baseHeaders
             }
         )
+        Log.d("AniZoneSub", "loadLinks FIN emitidos=1 subs=$subsCount")
         return true
     }
 }

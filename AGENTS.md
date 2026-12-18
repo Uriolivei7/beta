@@ -5844,3 +5844,59 @@ Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradl
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeLatinoComProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y confirmar: huella `BUILD v3 cargado`, 9 filas en el home (sin "Últimos capítulos"), episodios con póster y nombres como `El hombre más fuerte`. La reproducción no se tocó (`loadLinks ... emitidos=2` debe seguir igual).
+
+## PelismasterProvider v12 — diagnóstico HTTP 522 del origen + fallback de búsqueda (16 Dic 2026)
+
+**Reporte (usuario)**: search y load dejaron de cargar aunque la web seguía funcionando.
+
+**Diagnóstico (PC, medido)**:
+- El marcado NO cambió: `/movies` y `/series` traen 24 `a.cd` + 24 `span.cd-t`; `/search?q=batman&page=2` trae 24 cards; `/movie/hive-2026` trae `data-embed` (×5); `/series/...` trae 16 `a.ep` + enlaces `/season/`.
+- El origen de `pelismaster.com` devolvía **HTTP 522 (Cloudflare: connection timed out to origin)** de forma intermitente en las rutas dinámicas: `/search?q=...`, `/api/suggest`, `/movie/...`, `/series/...` → 522 con `cf-cache=DYNAMIC/BYPASS`. Las páginas cacheadas (`/`, `/movies`, `/series`, `/series/page/N`, `/movies/page/N`) sí daban 200 `HIT`.
+- Confirmado con navegador real (Edge CDP → `chrome-error://chromewebdata/`) y desde otra red (allorigins → timeout 408). Unos minutos después el origen volvió a responder (search p2, movie, series → 200). Es caída/intermitencia del servidor, no del plugin.
+- Con 522 el cuerpo viene vacío; `app.get(...).document` NO lanza excepción → `search` devolvía 0 y `load` construía un `LoadResponse` con título vacío (se veía como "no carga"), sin ningún log de HTTP.
+
+**Fix v12 (`PelismasterProvider.kt`)**:
+1. Nuevo `getDoc(url, label, timeoutSec=40L)`: valida `code in 200..299` y body no vacío; loguea `load HTTP 522 (body=0B)` / `respuesta vacía` / `error: Clase: msg`. Usado en `getMainPage`, `search`, `load`, `loadEpisodes`, `loadLinks`.
+2. `load()` devuelve `null` con log si el título queda vacío (antes emitía película/serie sin nombre).
+3. `search()`: si las páginas `/search?...` no devuelven cards, fallback `localSearch()` que filtra por tokens (con `foldText`, sin acentos, tolerando singular) los listados cacheados `/movies`, `/movies/page/2`, `/series`, `/series/page/2` (timeout 12s). Log `search 'q' -> N (fallback listados cacheados)`.
+4. Huella: `BUILD v12 cargado - logs HTTP y fallback de busqueda en listados`. Versión **12** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\\gradlew.bat :PelismasterProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y probar search/load. Si vuelve a fallar, en `adb logcat -s PelisMaster:V` aparecerá `load HTTP 522 (body=0B)` = origen caído; si sale `search ... fallback listados cacheados` la búsqueda seguirá devolviendo resultados pese a la caída (el load seguirá esperando a que el origen vuelva).
+
+## AnizoneProvider v9 — diagnóstico de "enlaces no encontrados" (17 Dic 2026)
+
+**Reporte (usuario)**: `loadLinks` da "enlaces no encontrados".
+
+**Verificación en vivo (PC)**: el sitio responde 200 sin challenge real. `/anime/dhzhneau/1` contiene `x-data="vidstackPlayer(JSON.parse('...'))"` con `src=https://seiryuu.vid-cdn.xyz/<uuid>/master.m3u8` y 28 subtítulos `.ass` (Simulado con el mismo regex + `unescapeJsString` del provider → `src` y 28 subs extraídos correctamente). El marcado no cambió. Las fichas de episodio siguen siendo `/anime/{slug}/{N}`.
+
+**Desync crítico encontrado**: `build.gradle.kts` estaba en **v2** mientras `plugins.json` ofrecía **v8**. El dispositivo podía tener una build distinta a este código. Sincronizados hacia arriba: **v9** en ambos archivos, con huella `BUILD v9 cargado - logs loadLinks + fallback JSON.parse`.
+
+**Cambios v9 (`AnizoneProvider.kt`, solo diagnóstico + tolerancia)**:
+- `loadLinks` loguea `START data=... episode=...`, `HTTP=<code> len=<n> challenge=<bool> cookies=<n>`, cantidad de `[x-data]`, muestras cuando no halla player, si el regex no matchea, `master=...`, keys del JSON si `src` está vacío, y `FIN emitidos=1 subs=N`.
+- Fallback: si no matchea `vidstackPlayer(JSON.parse('...'))`, prueba `JSON.parse('...')` suelto.
+- `app.get(episodeUrl)` cacheado en `try/catch` con log de excepción (antes podía salir sin explicación).
+- La emisión del link y los headers no cambiaron.
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar v9 y abrir un episodio con `adb logcat -s AniZone:V AniZoneSub:V`. Con la huella v9, el log dirá qué rama falla: `SIN player` (HTML distinto en ese dispositivo), `regex JSON no matcheo`, `master vacío` o `FIN emitidos=1`. Si da `FIN emitidos=1` y aun así aparece "enlaces no encontrados", el problema está en la cadena de emisión de CloudStream (no en el parseo). Si el HTTP es challenge/403 en el dispositivo pero 200 en PC, es bloqueo por red/IP.
+
+## AnizoneProvider v10 — URLs de episodio http → https (17 Dic 2026)
+
+**Contexto**: tras v9 (logs), el usuario aclaró que el desync de versiones se debió a su propio copiar/pegar de código estable, y que el fallo aparecía solo al pasar a **otro episodio** (en concreto **Tomb Raider King / Dogulwang**, episodio 4, slug `fzkyducx`).
+
+**Verificado en vivo**: `https://anizone.to/anime/fzkyducx/4` → 200, con `vidstackPlayer(JSON.parse(...))`, `src=https://seiryuu.vid-cdn.xyz/<uuid>/master.m3u8` y subs `.ass`. Episodios 1-6 del mismo anime y 1-12 de `dhzhneau` tienen el mismo marcado. No es un cambio del sitio ni un episodio especial.
+
+**Causa probable en móvil**: el JSON `items: JSON.parse(...)` del detalle entrega las URLs de episodios como **`http://anizone.to/anime/fzkyducx/N`**. CloudStream no convierte URLs `http://` absolutas (`fixUrl` las deja igual), así que `loadLinks` pedía la ficha por el puerto 80. Ya hay casos documentados en el repo (Teleonline) donde el puerto 80 es interceptado/tarpitado en redes móviles mientras https responde bien. Desde PC mi fetch http→https con redirect funciona, pero en el dispositivo puede colgar/devolver HTML distinto → `SIN player` → "enlaces no encontrados".
+
+**Fix v10**:
+1. `loadLinks`: `episodeUrl = parts[0].trim()` con `^http://` → `https://`.
+2. `load()`: al construir cada episodio desde `allEpiItems`, `url = item.optString("url").replace("http://", "https://")`; el `data` guardado queda `https://...|||imdbId`.
+3. Se conservan los logs de v9 (`loadLinks START`, `HTTP=`, `SIN player`, `FIN emitidos=1 subs=N`) y el fallback `JSON.parse('...')`.
+4. Huella `BUILD v10 cargado - episodios http -> https + logs loadLinks`. Versión **10** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar v10 y reproducir Tomb Raider King EP4. Si aún falla, pegar todas las líneas `AniZoneSub` desde `loadLinks START` hasta `FIN` (o hasta el `return false`): eso distinguirá entre HTTP/red, `SIN player`, `regex`, `master vacío` o emisión correcta.
