@@ -2,7 +2,7 @@
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/AnizoneProvider.cs3",
   "status": 1,
-  "version": 8,
+  "version": 10,
   "apiVersion": 1,
   "name": "AniZone",
   "internalName": "AnizoneProvider",
@@ -1384,7 +1384,7 @@
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/PelismasterProvider.cs3",
   "status": 1,
-  "version": 11,
+  "version": 12,
   "apiVersion": 1,
   "name": "PelisMaster",
   "internalName": "PelismasterProvider",
@@ -1658,7 +1658,7 @@
    "authors": [
     "Ranita"
    ],
-   "description": "https://anime-latino.com/ - Anime y películas en español latino",
+   "description": "https://anime-latino.com/",
    "tvTypes": [
     "Anime",
     "AnimeMovie",
