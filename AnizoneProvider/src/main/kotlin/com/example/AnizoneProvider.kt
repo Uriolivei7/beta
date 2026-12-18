@@ -54,11 +54,11 @@ class AnizoneProvider : MainAPI() {
         "wireSnapshot" to "",
         "token" to ""
     )
-    private suspend fun initializeLiveWire(): Boolean {
-        if (!wireData["wireSnapshot"].isNullOrBlank()) return true
+    private suspend fun initializeLiveWire(force: Boolean = false): Boolean {
+        if (!force && !wireData["wireSnapshot"].isNullOrBlank()) return true
 
         try {
-            val initReq = app.get("$mainUrl/anime", timeout = 45L)
+            val initReq = app.get("$mainUrl/anime?sort=title-asc", timeout = 45L)
 
             val doc = initReq.document
 
@@ -187,7 +187,12 @@ class AnizoneProvider : MainAPI() {
                 url = "$mainUrl/livewire/update",
                 json = payload,
                 headers = mapOf(
-                    "X-CSRF-TOKEN" to wireCreds["token"]!!
+                    // Headers que usa la extensión de Aniyomi (yuzono), verificado en vivo.
+                    "Accept" to "*/*",
+                    "Content-Type" to "application/json",
+                    "X-Livewire" to "",
+                    "Origin" to mainUrl,
+                    "X-CSRF-TOKEN" to (wireCreds["token"] ?: "")
                 ),
                 cookies = biscuit,
                 referer = "$mainUrl/anime",
@@ -196,6 +201,41 @@ class AnizoneProvider : MainAPI() {
         } catch (e: Exception) {
             Log.w("AniZone", "liveWireBuilder POST fallo: ${e.javaClass.simpleName}: ${e.message}")
             throw e
+        }
+
+        // 419 = CSRF/snapshot vencido: se pidieron frescos y se reintenta una vez.
+        if (req.code == 419) {
+            Log.w("AniZone", "liveWireBuilder 419, renovando token/snapshot")
+            wireData["token"] = ""
+            wireData["wireSnapshot"] = ""
+            if (initializeLiveWire(force = true)) {
+                val retryPayload = mapOf(
+                    "_token" to wireData["token"], "components" to listOf(
+                        mapOf(
+                            "snapshot" to wireData["wireSnapshot"], "updates" to updates,
+                            "calls" to calls
+                        )
+                    )
+                )
+                val retry = app.post(
+                    url = "$mainUrl/livewire/update", json = retryPayload,
+                    headers = mapOf(
+                        "Accept" to "*/*", "Content-Type" to "application/json",
+                        "X-Livewire" to "", "Origin" to mainUrl,
+                        "X-CSRF-TOKEN" to (wireData["token"] ?: "")
+                    ),
+                    cookies = this@AnizoneProvider.cookies, referer = "$mainUrl/anime", timeout = 45L
+                )
+                if (retry.code == 200 && retry.text.isNotBlank()) {
+                    val j = JSONObject(retry.text)
+                    if (remember) {
+                        wireData["wireSnapshot"] = getSnapshot(j)
+                        this@AnizoneProvider.cookies.putAll(retry.cookies)
+                    }
+                    return j
+                }
+            }
+            throw Exception("Livewire 419 tras renovar (HTTP ${req.code})")
         }
 
         val bodyString = req.text
@@ -258,9 +298,23 @@ class AnizoneProvider : MainAPI() {
                 Log.e("AniZone", "Fallo al procesar LiveWire en getMainPage: ${e.message}")
             }
         }
-        
+
         val items = if (liveItems.isNotEmpty()) liveItems
-                    else fetchPlainItems("$mainUrl/anime", "home fallback")
+                    else {
+                        val plain = fetchPlainItems("$mainUrl/anime", "home fallback")
+                        // El HTML plano trae el mismo catálogo para todas las filas;
+                        // lo separamos por tipo según el data de la fila (2=TV, 4=Movie, 6=resto).
+                        val byType = when (request.data) {
+                            "2" -> plain.filter { it.optString("type") == "TV Series" }
+                            "4" -> plain.filter { it.optString("type") == "Movie" }
+                            "6" -> plain.filter {
+                                val t = it.optString("type")
+                                t != "TV Series" && t != "Movie"
+                            }
+                            else -> plain
+                        }
+                        if (byType.isNotEmpty()) byType else plain
+                    }
         Log.d("AniZone", "getMainPage ${request.name} -> ${items.size} items (live=${liveItems.isNotEmpty()})")
         return newHomePageResponse(
             HomePageList(request.name, items.mapNotNull { toResult(it) }, isHorizontalImages = false),
@@ -439,9 +493,9 @@ class AnizoneProvider : MainAPI() {
         Log.d("AniZone", "search: query='$query'")
         val enc = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         var items: List<JSONObject> = emptyList()
-        for (attempt in 1..2) {
+        for (attempt in 1..1) {
             try {
-                val resp = app.get("$mainUrl/anime?search=$enc", timeout = 45L)
+                val resp = app.get("$mainUrl/anime?search=$enc", timeout = 12L)
                 val parsed = findItemsXData(resp.document)?.let { parseItemsJson(it) } ?: emptyList()
                 Log.d("AniZone", "search: intento $attempt HTTP=${resp.code} len=${resp.text.length} items=${parsed.size}")
                 if (parsed.isNotEmpty()) {

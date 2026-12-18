@@ -5917,3 +5917,41 @@ Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradl
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar v11 y probar home + búsqueda (`raider` → Tomb Raider King via fallback). Logs `adb logcat -s AniZone:V AniZoneSub:V`: esperar `getMainPage ... (live=false)` con items > 0 y `search: fallback catalogo -> 1`. Los episodios/player no se tocaron (v10 sigue vigente).
+
+## AnizoneProvider v12 — filas por tipo y search sin esperas largas (17 Dic 2026)
+
+**Log del usuario (v11)**: home con fallback funcionando pero **las 3 filas idénticas** (24 items cada una); `search 'raider'` hacía 2 intentos de 45 s (`InterruptedIOException: timeout`) y terminaba `fallback catalogo -> 0`.
+
+**Diagnóstico adicional**:
+- El HTML plano `/anime` trae 24 items con `type`: **TV Series 21, Movie 2, OVA 1**. El fallback devolvía los 24 a todas las filas porque no filtraba por `request.data`.
+- La búsqueda real de la web NO es `GET /anime?search=`: es un **POST `/livewire/update`** con `updates: {"search":"raider"}` sobre el snapshot `pages.anime-index` (capturado con CDP: payload de 861 B, headers `Content-Type: application/json`, `X-Livewire: ""`). Ese POST **también da timeout** desde mi red al replicarlo con el payload exacto (70 s), y en el navegador CDP la búsqueda terminó en `/anime?search=raider` **sin resultado** (`hasRaider:false`). El endpoint dinámico del sitio está caído/lento, no es un bug del parseo.
+
+**Fix v12**:
+1. Fallback del home filtra por tipo según `request.data`: `2`→TV Series (21), `4`→Movie (2), `6`→resto (OVA); si el filtro queda vacío, devuelve los 24 (fail-open).
+2. `search()` reduce a **1 intento de 12 s** (antes 2×45 s = 90 s) y luego usa el fallback local. Log `intento 1 HTTP=<code> len=<n> items=<n>` y `fallback catalogo -> N`.
+3. Huella `BUILD v12 cargado - filas por tipo + search sin esperas largas`. Versión **12** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y verificar que el home muestre filas distintas (21/2/1) y que el search responda en ~12 s. El fallback local solo cubre los 24 items cacheados: si "raider" no está ahí, no aparecerá. Para resolverlo hace falta que el endpoint Livewire del sitio vuelva; si en el navegador del usuario SÍ muestra Tomb Raider King al buscar, hay que capturar la **respuesta** de `POST /livewire/update` en DevTools y compararla (red/distinto fingerprint).
+
+## AnizoneProvider v13 — port de detalles de la extensión Aniyomi (17 Dic 2026)
+
+**Pedido del usuario**: revisar `https://github.com/yuzono/anime-extensions/tree/master/src/all/anizone` porque "creo que sí funciona".
+
+**Hallazgos (`AniZone.kt`, 45 KB, descargado y leído)**:
+- Usa **los mismos endpoints** que nuestro provider: búsqueda `GET $baseUrl/anime?search=<q>&sort=<sort>` (`getSearchAnime`, línea 228), home `GET /anime?sort=title-asc` (línea 78) y paginación/estado vía **`POST /livewire/update`** (`createLivewireReq`, línea 686). **No hay API alternativa**, así que no evita el 524/timeout del sitio.
+- Diferencias útiles:
+  1. Headers del POST Livewire: `Accept: */*`, `Content-Type: application/json`, **`X-Livewire: ""`**, `Origin: baseUrl`, `Referer: $baseUrl$initialSlug` (nuestro provider mandaba solo `X-CSRF-TOKEN`).
+  2. `retryOn419`: si el POST devuelve 419, limpia token/snapshot, los vuelve a pedir con un GET y reintenta una vez.
+  3. `getPopularAnime` usa `/anime?sort=title-asc` (verificado 200 cacheado desde PC; `/anime?search=...` sigue dando timeout).
+  4. Parser con muchos fallbacks (`effects.dispatches.items-loaded`, `x-data items`, `animeDict`, DOM). Nuestro `parseItemsJson` ya cubre el x-data principal.
+
+**Fix v13 (`AnizoneProvider.kt`)**:
+- `liveWireBuilder`: mismos headers que Aniyomi (se conserva además `X-CSRF-TOKEN` por compatibilidad) y **retry en 419** con token/snapshot frescos vía `initializeLiveWire(force = true)`.
+- `initializeLiveWire(force: Boolean = false)`: acepta renovación forzada y usa `GET /anime?sort=title-asc`.
+- Huella `BUILD v13 cargado - headers Livewire + retry 419 (port Aniyomi)`. Versión **13** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y probar. Si el sitio sigue con 524, el cambio de headers no lo arregla (es el origen); si el navegador del usuario sí busca, ahora nuestros requests se parecen más a los de él. El fallback de búsqueda sigue limitado a los 24 items cacheados.
