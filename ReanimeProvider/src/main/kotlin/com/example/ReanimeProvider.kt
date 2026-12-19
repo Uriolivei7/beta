@@ -454,13 +454,12 @@ class ReanimeProvider : MainAPI() {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
                     val num = o.optInt("episode_number", i + 1)
-                    val thumb = o.optString("thumbnail").takeIf { it.startsWith("http") }
                     episodes.add(newEpisode("{\"aid\":${meta.anilistId},\"n\":$num}") {
                         this.name = o.optString("title").takeIf { it.isNotBlank() } ?: "Episodio $num"
                         this.episode = num
                         this.season = 1
                         this.description = o.optString("description").takeIf { it.isNotBlank() }
-                        this.posterUrl = thumb ?: meta.poster
+                        
                     })
                 }
             }

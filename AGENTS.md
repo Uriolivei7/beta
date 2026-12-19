@@ -6016,3 +6016,34 @@ El `search()` anterior hacía `optString("english")?.takeIf { isNotBlank() } ?: 
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :ReanimeProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir un anime con thumbnails (p.ej. Boruto) → los episodios deben mostrar sus imágenes; en Biaoren (sin thumbnails) deben mostrar la carátula de la serie, no gris. Search/playback no se tocaron.
+
+## Reanime posters compartidos + Katanime Filemoon→Byse (19 Dic 2026)
+
+### Reanime: ¿por qué las temporadas muestran los mismos posters?
+**Verificado en la API**: en Reanime cada arco/temporada es una **entrada de anime distinta** (slug propio). `/api/v1/anime/{slug}/episodes?limit=2000` devuelve `thumbnail` por episodio, pero **los mismos thumbnails se repiten entre entradas**:
+- Jujutsu Kaisen, 2nd Season y Jujutsu Kaisen 0 empiezan con el mismo `...1ef057fb..._full.jpg`.
+- Kimetsu Mugen Train / Entertainment District / Hashira Training comparten la secuencia `db617c3b...`, `08624045...`, `249734bc...`, `4558b0fe...`.
+- `demon-slayer-...-infinity-castle` y JJK Shimetsu Kaiyuu tienen `thumbnail` vacío en todos los episodios.
+
+Es **dato del sitio**, no del plugin: v5 usa `thumbnail ?: meta.poster`, así que muestra lo que Reanime entrega. No se puede inventar una imagen distinta por arco sin cambiar de fuente (p.ej. TMDB stills, como en Kimera); no se hizo para no mezclar metadatos.
+
+### Katanime v3 — Filemoon es Byse
+El usuario confirmó que el enlace "filemoon" de Katanime apunta al frontend Byse. Confirmado en el código: `loadLinks` descifraba la URL y la mandaba a `loadExtractor`, que no resuelve Byse.
+**Fix**: se copió `ByseExtractor.kt` desde VeranimeProvider (retagueado a `Katanime` en los logs, autocontenido) y se añadió una rama en `loadLinks`: si el host contiene `byse` o `filemoon`, llama `ByseHttpExtractor().extract(url, episodeUrl, mainUrl)`, emite cada source con `source = name` y reenvía sus subtítulos; si no hay sources, cae a `loadExtractor`.
+- Huella `BUILD v3 cargado - Filemoon via ByseExtractor`. Versión **3** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores** en Katanime. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :KatanimeProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar v3 y probar un episodio con servidor Filemoon: log `BYSE (<server>): sources=N` y links `... - Byse`. Si el host cambiara de nombre, ampliar el match.
+
+## ReanimeProvider v6 — quitar posters de episodio (19 Dic 2026)
+
+**Decisión del usuario**: prefiere que los episodios **no tengan poster** antes que ver la misma imagen repetida en todas las temporadas/arcos (dato del sitio verificado en v5: Reanime reutiliza los mismos thumbnails entre entradas y algunos están vacíos).
+
+**Cambio**: se eliminó `val thumb = ...` y `this.posterUrl = thumb ?: meta.poster` del `newEpisode` en `load()`. El `SearchResponse`/`LoadResponse` mantiene su póster de serie y backdrop; solo los episodios quedan sin imagen propia. Search (v4) y playback no se tocaron.
+
+Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :ReanimeProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y verificar que los episodios ya no muestran la imagen repetida.
