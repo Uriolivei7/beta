@@ -74,9 +74,6 @@ class AnizoneProvider : MainAPI() {
             wireData["token"] = csrfToken
             wireData["wireSnapshot"] = snapshot
 
-            // sortAnimeLatest() hacía un POST Livewire extra por cada carga del home;
-            // en redes lentas agotaba el tiempo antes de pedir el contenido. El orden
-            // por defecto del sitio es suficiente, así que se omitió.
             return true
 
         } catch (e: Exception) {
@@ -187,7 +184,6 @@ class AnizoneProvider : MainAPI() {
                 url = "$mainUrl/livewire/update",
                 json = payload,
                 headers = mapOf(
-                    // Headers que usa la extensión de Aniyomi (yuzono), verificado en vivo.
                     "Accept" to "*/*",
                     "Content-Type" to "application/json",
                     "X-Livewire" to "",
@@ -203,7 +199,6 @@ class AnizoneProvider : MainAPI() {
             throw e
         }
 
-        // 419 = CSRF/snapshot vencido: se pidieron frescos y se reintenta una vez.
         if (req.code == 419) {
             Log.w("AniZone", "liveWireBuilder 419, renovando token/snapshot")
             wireData["token"] = ""
@@ -302,8 +297,7 @@ class AnizoneProvider : MainAPI() {
         val items = if (liveItems.isNotEmpty()) liveItems
                     else {
                         val plain = fetchPlainItems("$mainUrl/anime", "home fallback")
-                        // El HTML plano trae el mismo catálogo para todas las filas;
-                        // lo separamos por tipo según el data de la fila (2=TV, 4=Movie, 6=resto).
+
                         val byType = when (request.data) {
                             "2" -> plain.filter { it.optString("type") == "TV Series" }
                             "4" -> plain.filter { it.optString("type") == "Movie" }

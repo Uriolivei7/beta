@@ -5955,3 +5955,47 @@ Comandos: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q` y `.\gradl
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnizoneProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y probar. Si el sitio sigue con 524, el cambio de headers no lo arregla (es el origen); si el navegador del usuario sí busca, ahora nuestros requests se parecen más a los de él. El fallback de búsqueda sigue limitado a los 24 items cacheados.
+
+## ✅ AnizoneProvider v13 verificado en dispositivo (17 Dic 2026)
+
+Log del usuario con v13 instalada:
+- `search 'raider'` → `intento 1 HTTP=200 len=33990 items=1` → `found 1 items`: **la búsqueda funciona** (antes 2× timeout de 45 s). El error 500 de la web era transitorio; con los headers nuevos el GET devuelve 200.
+- `getMainPage ... 24 items (live=true)` para las 3 filas: **el POST Livewire funciona** con `X-Livewire`/`Origin` (antes timeout). El fallback HTML plano ya no es necesario en esta sesión.
+- `load: HTTP 200 ... found 11 episodes from x-data` (y 1/2/12 eps en otros títulos): detalle OK.
+- `loadLinks HTTP=200 len=46984 ... master=https://suzaku.xin-cdn.xyz/.../master.m3u8` → `FIN emitidos=1 subs=12`; `RepoLink Loaded ExtractorLink` y `CS3ExoPlayer ... Using CronetDataSource`: **reproducción OK**.
+- Nota: `challenge=true` en el log es un **falso positivo** del chequeo (la página normal incluye el script `challenge-platform` de Cloudflare); no afectó la extracción.
+
+**Conclusión**: el fix definitivo fueron los headers Livewire portados de Aniyomi (y el retry 419). Quedan sin cambios: el filtro por tipo solo se aplica en el fallback (con `live=true` las 3 filas siguen trayendo los mismos 24 items) y `fileSize` en `plugins.json` sigue 0 (actualizar al tamaño real del `.cs3`). No hizo falta seguir modificando el provider.
+
+## ReanimeProvider v4 — search con títulos sin english (19 Dic 2026)
+
+**Reporte (usuario)**: buscar "Biaoren" no sale en el plugin, pero en la web sí (es un **ONA**).
+
+**Causa raíz (verificado en la API `https://reanime.cz/api/v1/search?q=Biaoren`)**: devuelve 2 resultados:
+```
+{"anime_id":"biaoren-q788x6","title":{"english":"","native":"镖人","romaji":"Biaoren"},"format":"ONA",...}
+{"anime_id":"biaoren-2-n3hzmr","title":{"english":"","native":"镖人 第二季","romaji":"Biaoren 2"},"format":"ONA",...}
+```
+El `search()` anterior hacía `optString("english")?.takeIf { isNotBlank() } ?: continue`, así que **descartaba todos los títulos con `english` vacío**. No era el formato ONA en sí (siempre se emitía `TvType.Anime`), sino el título.
+
+**Fix v4 (`ReanimeProvider.kt`)**:
+1. Título con fallback **`english` → `romaji` → `native`**; se descarta solo si los tres están vacíos.
+2. Log por resultado `search: <título> [<format>]` y resumen `search '<q>' -> N: titulo1, titulo2`.
+3. Se aprovechan `season_year` y `average_score` del resultado para year/score del `SearchResponse`.
+4. Huella `BUILD v4 cargado - search con fallback romaji/native`. Versión **4** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :ReanimeProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y buscar `Biaoren` → deben salir **Biaoren** y **Biaoren 2** (log `search: Biaoren [ONA]` y `search 'Biaoren' -> 2`). El detalle/playback no se tocó; si el detalle abre pero no hay links, revisaremos los servidores de ese título (la API marca `can_watch: false`).
+
+## AnimeParadise — HTTP 500 en playback (19 Dic 2026, sin cambio de código)
+
+**Reporte (usuario)**: el plugin emite el link y el player da `ERROR_CODE_IO_BAD_HTTP_STATUS (2004)`; "Enlaces no encontrados / Error remoto".
+
+**Diagnóstico (medido)**:
+- `loadLinks` pide `GET /ep/{uid}?origin=...&v=1` (200) y emite `https://stream.animeparadise.moe/m3u8?url=<streamLink>` con `streamLink` opaco de 203 caracteres (cambia en cada request, cifrado; no es una URL decodificable).
+- Ese endpoint responde **500** con cuerpo `{"statusCode":500,"code":"UND_ERR_ABORTED","message":"Proxy response (429) !== 200 when HTTP Tunneling"}`: el **proxy del sitio** recibe 429 de su upstream y lo convierte en 500.
+- **Verificado con navegador real (CDP)**: la propia página `/watch/<uid>?origin=...` de animeparadise.moe hace la **misma** petición `/m3u8?url=` y recibe **500** (dos veces), con `<video>` en `readyState=0`. No es el plugin ni el cliente: es el servidor del sitio.
+- Variantes `v=1..4` y sin `v` devuelven el mismo tipo de token y el mismo fallo; no hay endpoint alternativo en el API.
+
+**Conclusión**: el plugin no tiene nada que corregir; el fallo es del proxy de video del sitio (429 upstream). Volver a intentar más tarde o en otra red. No se hicieron cambios de código. Nota accesoria: el `search` del log tardó ~60 s por lentitud de la API del sitio, también ajena al plugin.
