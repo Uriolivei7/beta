@@ -5999,3 +5999,20 @@ El `search()` anterior hacía `optString("english")?.takeIf { isNotBlank() } ?: 
 - Variantes `v=1..4` y sin `v` devuelven el mismo tipo de token y el mismo fallo; no hay endpoint alternativo en el API.
 
 **Conclusión**: el plugin no tiene nada que corregir; el fallo es del proxy de video del sitio (429 upstream). Volver a intentar más tarde o en otra red. No se hicieron cambios de código. Nota accesoria: el `search` del log tardó ~60 s por lentitud de la API del sitio, también ajena al plugin.
+
+## ReanimeProvider v5 — posters de episodio (19 Dic 2026)
+
+**Reporte (usuario)**: en Reanime algunos episodios muestran poster y otros no, o salen grises (no la imagen correspondiente). Preguntó si era cosa de la página.
+
+**Verificado en la API (`/api/v1/anime/{slug}/episodes?limit=2000`)**:
+- Cada episodio tiene campo `thumbnail`. No siempre está lleno: `boruto-naruto-next-generations` 226/293 con imagen, `naruto` 26/220, `biaoren-q788x6` 0/15, películas 0/1.
+- Las imágenes que sí vienen son JPEG reales (`img1.ak.crunchyroll.com/...`, `image.tmdb.org/...`): HTTP 200, ~50 KB, firma `ffd8ff`, sin requerir headers. No están rotas ni son grises en origen.
+- **El provider nunca asignaba `this.posterUrl` en `newEpisode`** (`load()`, línea ~457): solo el póster de la serie. Por eso CloudStream mostraba placeholders grises o rellenaba con lo que tenía.
+
+**Fix v5 (`ReanimeProvider.kt`)**:
+- `this.posterUrl = thumbnail (si empieza con http) ?: meta.poster`: los episodios con thumbnail muestran su imagen real; los que no, la carátula de la serie en vez de un placeholder gris.
+- Huella `BUILD v5 cargado - posters de episodio desde thumbnail`. Versión **5** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :ReanimeProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir un anime con thumbnails (p.ej. Boruto) → los episodios deben mostrar sus imágenes; en Biaoren (sin thumbnails) deben mostrar la carátula de la serie, no gris. Search/playback no se tocaron.

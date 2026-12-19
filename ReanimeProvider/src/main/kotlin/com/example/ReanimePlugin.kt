@@ -8,7 +8,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class ReanimePlugin : Plugin() {
     override fun load(context: Context) {
-        Log.i("Reanime", "BUILD v4 cargado - search con fallback romaji/native")
+        Log.i("Reanime", "BUILD v5 cargado - posters de episodio desde thumbnail")
         registerMainAPI(ReanimeProvider())
     }
 }
