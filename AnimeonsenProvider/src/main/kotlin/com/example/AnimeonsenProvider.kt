@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.coordinatorlayout.R.id.async
 import androidx.core.R.id.async
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.network.CloudflareKiller
+import kotlinx.coroutines.CancellationException
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import kotlinx.coroutines.coroutineScope
@@ -23,6 +25,27 @@ class AnimeonsenProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie)
 
     private val apiUrl = "https://api.animeonsen.xyz/v4"
+    private val cloudflareKiller = CloudflareKiller()
+
+    private suspend fun apiText(url: String, headers: Map<String, String>, timeoutSec: Long = 30L): String? {
+        return try {
+            val resp = app.get(url, headers = headers, timeout = timeoutSec, interceptor = cloudflareKiller)
+            val body = resp.text
+            if (resp.code != 200 ||
+                body.contains("Just a moment", true) ||
+                body.contains("challenge-platform", true) ||
+                body.trimStart().startsWith("<")
+            ) {
+                Log.w(TAG, "Logs: API bloqueada HTTP=${resp.code} challenge=${body.contains("challenge-platform", true)} url=$url")
+                null
+            } else body
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Logs: API fallo ${e.javaClass.simpleName}: ${e.message} url=$url")
+            null
+        }
+    }
     private var accessToken: String? = null
     private val userAgent = "Aniyomi/App (mobile)"
     private val TAG = "AnimeOnsen"
@@ -96,12 +119,9 @@ class AnimeonsenProvider : MainAPI() {
         )
 
         try {
-            val response = app.get(
-                "$apiUrl/content/index?start=${(page - 1) * 30}&limit=30",
-                headers = requestHeaders,
-                timeout = 30
-            ).text
-
+            val response = apiText(
+                "$apiUrl/content/index?start=${(page - 1) * 30}&limit=30", requestHeaders
+            ) ?: throw Exception("API bloqueada por Cloudflare")
             val latestRes = AppUtils.parseJson<AnimeListResponse>(response)
             val items = latestRes.content ?: latestRes.result
 
@@ -116,7 +136,9 @@ class AnimeonsenProvider : MainAPI() {
             homeGenres.amap { (name, slug) ->
                 try {
                     val genreUrl = "$apiUrl/content/index/genre/$slug?start=0&limit=20"
-                    val genreRes = app.get(genreUrl, headers = requestHeaders, timeout = 20).parsed<AnimeListResponse>()
+                    val genreBody = apiText(genreUrl, requestHeaders, 20L)
+                        ?: throw Exception("API bloqueada por Cloudflare")
+                    val genreRes = AppUtils.parseJson<AnimeListResponse>(genreBody)
                     val items = genreRes.result ?: genreRes.content
 
                     if (!items.isNullOrEmpty()) {
@@ -141,10 +163,11 @@ class AnimeonsenProvider : MainAPI() {
         val token = getAuthToken() ?: return emptyList()
         val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
         return try {
-            val response = app.get("$apiUrl/search/$encodedQuery", headers = mapOf(
-                "Authorization" to "Bearer $token"))
-            if (response.code == 404) return emptyList()
-            val res = AppUtils.parseJson<SearchResponseDto>(response.text)
+            val response = apiText(
+                "$apiUrl/search/$encodedQuery",
+                mapOf("Authorization" to "Bearer $token")
+            ) ?: return emptyList()
+            val res = AppUtils.parseJson<SearchResponseDto>(response)
             res.result?.map { it.toSearchResponse() } ?: emptyList()
         } catch (e: Exception) {
             Log.e(TAG, "Logs Error Search: ${e.message}")
@@ -167,9 +190,10 @@ class AnimeonsenProvider : MainAPI() {
         )
 
         val details = try {
-            val res = app.get("$apiUrl/content/$contentId/extensive", headers = requestHeaders, timeout = 30)
-            Log.d(TAG, "Logs: Detalles obtenidos. Code: ${res.code}")
-            AppUtils.parseJson<AnimeDetailsDto>(res.text)
+            val res = apiText("$apiUrl/content/$contentId/extensive", requestHeaders)
+                ?: throw Exception("API bloqueada por Cloudflare")
+            Log.d(TAG, "Logs: Detalles obtenidos")
+            AppUtils.parseJson<AnimeDetailsDto>(res)
         } catch (e: Exception) {
             Log.e(TAG, "Logs Error Crítico en detalles: ${e.message}")
             throw Exception("Error en detalles: ${e.message}")
@@ -180,17 +204,17 @@ class AnimeonsenProvider : MainAPI() {
 
         var plotText = details.mal_data?.synopsis ?: ""
         try {
-            val subResp = app.get(
+            val subResp = apiText(
                 "$apiUrl/subtitles/$contentId/languages",
-                headers = mapOf(
+                mapOf(
                     "Authorization" to "Bearer $token",
                     "Accept" to "application/json, text/plain, */*",
                     "Origin" to "https://www.animeonsen.xyz",
                     "Referer" to "https://www.animeonsen.xyz/",
                     "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
                 ),
-                timeout = 10
-            ).text
+                10L
+            ) ?: throw Exception("API bloqueada por Cloudflare")
             val subMap = AppUtils.parseJson<Map<String, String>>(subResp)
             val subList = subMap.values.joinToString(", ")
             if (subList.isNotBlank()) {
@@ -203,7 +227,8 @@ class AnimeonsenProvider : MainAPI() {
 
         val episodesList = try {
             Log.d(TAG, "Logs: Pidiendo episodios para $contentId")
-            val epResponse = app.get("$apiUrl/content/$contentId/episodes", headers = requestHeaders, timeout = 25).text
+            val epResponse = apiText("$apiUrl/content/$contentId/episodes", requestHeaders, 25L)
+                ?: throw Exception("API bloqueada por Cloudflare")
             val epMap = AppUtils.parseJson<Map<String, EpisodeDto>>(epResponse)
 
             epMap.map { (epKey, item) ->
@@ -283,8 +308,15 @@ class AnimeonsenProvider : MainAPI() {
                 .build()
 
             val rawText = client.newCall(request).execute().use { response ->
-                Log.d(TAG, "Logs: Code: ${response.code}, Encoding: ${response.header("content-encoding")}")
-                response.body?.string() ?: return false
+                val body = response.body?.string().orEmpty()
+                if (response.code != 200 || body.contains("challenge-platform", true) ||
+                    body.trimStart().startsWith("<")
+                ) {
+                    Log.w(TAG, "Logs: loadLinks API bloqueada HTTP=${response.code} challenge=${body.contains("challenge-platform", true)}")
+                    return false
+                }
+                Log.d(TAG, "Logs: loadLinks API OK code=${response.code}")
+                body
             }
 
             Log.d(TAG, "Logs: Primeros chars: ${rawText.take(50)}")

@@ -6047,3 +6047,18 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :ReanimeProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y verificar que los episodios ya no muestran la imagen repetida.
+
+## AnimeonsenProvider v5 — Cloudflare 403 en la API (20 Dic 2026)
+
+**Log del usuario**: token 200, pero `/content/index`, géneros y `/search` devuelven `Just a moment...` (HTML) y el provider intenta parsearlo como JSON (`Unexpected character '<'`).
+
+**Verificado (PC)**: `https://auth.animeonsen.xyz/oauth/token` → 200 (token OK); `https://api.animeonsen.xyz/v4/content/index...`, `/content/index/genre/...` y `/search/...` → **403 con `Just a moment...`** (`challenge-platform`). También `www.animeonsen.xyz` está en challenge. Con navegador real (CDP) la página queda en "Verificación de seguridad en curso" durante ~28 s y no se resuelve (no hay widget Turnstile clicable). Es Cloudflare del sitio, no el plugin.
+
+**Fix v5 (`AnimeonsenProvider.kt`)**:
+1. Helper `apiText(url, headers, timeoutSec)`: usa `CloudflareKiller` como interceptor y, si el código no es 200 o el body es HTML/challenge, loguea `Logs: API bloqueada HTTP=... challenge=... url=...` y devuelve `null` (antes se imprimía el HTML completo como error de Jackson).
+2. Aplicado en `getMainPage` (principal + géneros), `search`, `load` (detalles, idiomas de subtítulos y episodios) y `loadLinks` (Petición OkHttp con check de código/challenge).
+3. Desync corregido: `build.gradle.kts` estaba en 1 y `plugins.json` en 4 → ambos a **5**. Huella `BUILD v5 cargado - CloudflareKiller + logs de challenge`. `fileSize` pendiente.
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home/búsqueda. Si `CloudflareKiller` no resuelve, el log dirá `API bloqueada HTTP=403 challenge=true` en lugar del error de JSON; en ese caso hay que esperar a que el sitio retire el challenge (como pasó con Anizone) — no hay fix de parser.

@@ -459,7 +459,7 @@ class ReanimeProvider : MainAPI() {
                         this.episode = num
                         this.season = 1
                         this.description = o.optString("description").takeIf { it.isNotBlank() }
-                        
+
                     })
                 }
             }
