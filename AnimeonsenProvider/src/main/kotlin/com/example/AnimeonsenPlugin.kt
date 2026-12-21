@@ -8,7 +8,7 @@ import android.util.Log
 @CloudstreamPlugin
 class AnimeonsenPlugin: Plugin() {
     override fun load(context: Context) {
-        Log.i("AnimeOnsen", "BUILD v12 cargado - JSON del WebView cuando OkHttp esta desafiado")
+        Log.i("AnimeOnsen", "BUILD v13 cargado - JSON del pre + cookies reutilizadas")
         AnimeonsenProvider.pluginContext = context
         registerMainAPI(AnimeonsenProvider())
     }

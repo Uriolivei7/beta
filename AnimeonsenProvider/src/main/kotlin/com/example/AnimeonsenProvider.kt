@@ -30,6 +30,15 @@ class AnimeonsenProvider : MainAPI() {
 
     private val apiUrl = "https://api.animeonsen.xyz/v4"
 
+    private fun jsonFromRendered(html: String?): String? {
+        if (html.isNullOrBlank()) return null
+        val m = Regex("""<pre[^>]*>([\s\S]*?)</pre>""", RegexOption.IGNORE_CASE).find(html)
+        return (m?.groupValues?.get(1) ?: html)
+            .replace("&quot;", "\"").replace("&amp;", "&")
+            .replace("&lt;", "<").replace("&gt;", ">").replace("&#39;", "'")
+            .trim().takeIf { it.startsWith("{") || it.startsWith("[") }
+    }
+
     private suspend fun apiText(url: String, headers: Map<String, String>, timeoutSec: Long = 12L): String? {
         fun isBlocked(code: Int, body: String): Boolean =
             code != 200 || body.contains("Just a moment", true) ||
@@ -75,8 +84,9 @@ class AnimeonsenProvider : MainAPI() {
             }
             if (isBlocked(code, body)) {
                 // Cloudflare desafía solo a OkHttp: el WebView ya trae el JSON del endpoint.
-                val rendered = CfBypass.takeRenderedText()
-                if (!rendered.isNullOrBlank() && rendered.trimStart().startsWith("{")) {
+                val rendered = jsonFromRendered(CfBypass.takeRenderedHtml())
+                    ?: CfBypass.takeRenderedText()?.trim()?.takeIf { it.startsWith("{") || it.startsWith("[") }
+                if (!rendered.isNullOrBlank()) {
                     Log.d(TAG, "Logs: usando JSON renderizado por WebView (${rendered.length} chars)")
                     body = rendered
                     code = 200
@@ -382,8 +392,9 @@ class AnimeonsenProvider : MainAPI() {
                     body = retry.second
                 }
                 if (isBlocked(code, body)) {
-                    val rendered = CfBypass.takeRenderedText()
-                    if (!rendered.isNullOrBlank() && rendered.trimStart().startsWith("{")) {
+                    val rendered = jsonFromRendered(CfBypass.takeRenderedHtml())
+                        ?: CfBypass.takeRenderedText()?.trim()?.takeIf { it.startsWith("{") || it.startsWith("[") }
+                    if (!rendered.isNullOrBlank()) {
                         Log.d(TAG, "Logs: loadLinks usando JSON renderizado por WebView (${rendered.length} chars)")
                         body = rendered
                         code = 200

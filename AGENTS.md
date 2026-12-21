@@ -6178,3 +6178,21 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: `Logs: usando JSON renderizado por WebView (N chars)` y la lista carga, sin depender de `cf_clearance`. Para `loadLinks` debe aparecer `loadLinks usando JSON renderizado por WebView` y el player recibe el link. Riesgo: si el WebView tampoco trae JSON (challenge real no resuelto), `takeRenderedText()` devuelve null y queda el log de bloqueo.
+
+## AnimeonsenProvider v13 — JSON del `<pre>` + cookies reutilizadas (20 Dic 2026)
+
+**Log del usuario (v12)**: el WebView trae datos reales (`dialog html len=6329 / 49497 / 86708 / 81498`, `challenge=false`), pero no aparece `usando JSON renderizado por WebView` y la API sigue 403. Además se abre un diálogo **por cada sección**.
+
+**Causas**:
+1. `takeRenderedText()` (innerText) no devolvía un JSON utilizable; el JSON está en el `outerHTML` dentro de `<pre>...</pre>` (el navegador envuelve las respuestas JSON así).
+2. El caché de `CfBypass` comprobaba `cookies.contains(host)`, pero una cadena de cookies no contiene el host → siempre abría un diálogo nuevo.
+
+**Fix v13**:
+1. `jsonFromRendered(html)`: extrae el contenido de `<pre...>...</pre>`, desescapa entidades HTML y devuelve el texto si empieza con `{`/`[`. Se usa en `apiText` y `loadLinks` como cuerpo cuando OkHttp sigue 403.
+2. `solveWithDialog` devuelve **todas las cookies del WebView** (`cm.getCookie(pageUrl)`) cuando la página cargó, no solo `cf_clearance`; se reintentan peticiones con `Cookie: <todas>`.
+3. Caché por host explicito (`cachedHost`) → un solo diálogo; las siguientes secciones reutilizan cookies.
+4. Huella `BUILD v13 cargado - JSON del pre + cookies reutilizadas`. Versión **13** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: aparece **un** diálogo, luego `Logs: usando JSON renderizado por WebView (N chars)` y la lista carga; en episodios, `loadLinks usando JSON renderizado por WebView`. Si alguna llamada no tiene `<pre>` en el HTML renderizado, queda el log de bloqueo para ese endpoint.

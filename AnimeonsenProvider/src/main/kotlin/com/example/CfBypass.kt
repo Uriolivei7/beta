@@ -29,6 +29,7 @@ object CfBypass {
 
     private val bypassMutex = Mutex()
     private var cachedClearance: Pair<String, Long>? = null
+    private var cachedHost: String = ""
     private const val CACHE_TTL = 20 * 60 * 1000L
     private var renderedHtml: String? = null
     private var renderedText: String? = null
@@ -177,7 +178,9 @@ object CfBypass {
                     }
                     if (htmlReady) {
                         Log.d(TAG, "CF dialog: contenido listo, reutilizando respuesta del WebView")
+                        val allCookies = cm.getCookie(pageUrl).orEmpty()
                         delay(400L) // espera al callback que guarda el texto/JSON renderizado
+                        if (allCookies.isNotBlank()) return@withContext allCookies
                         break
                     }
                     // No abortar al primer challenge: en este sitio se resuelve solo
@@ -202,7 +205,7 @@ object CfBypass {
         challengeUnresolved = false
         val host = pageUrl.substringAfter("//").substringBefore("/")
         cachedClearance?.let { (cookies, ts) ->
-            if (System.currentTimeMillis() - ts < CACHE_TTL && cookies.contains(host)) {
+            if (System.currentTimeMillis() - ts < CACHE_TTL && cachedHost == host) {
                 Log.d(TAG, "CF clearance reutilizada de cache (${cookies.length} chars)")
                 return cookies
             }
@@ -212,13 +215,16 @@ object CfBypass {
             bypassMutex.lock()
             return try {
                 val cached = cachedClearance
-                if (cached != null && System.currentTimeMillis() - cached.second < CACHE_TTL && cached.first.contains(host)) {
+                if (cached != null && System.currentTimeMillis() - cached.second < CACHE_TTL && cachedHost == host) {
                     return cached.first
                 }
                 val result = withContext<String?>(Dispatchers.Main) {
                     solveWithDialog(activity, pageUrl, 30000L, extraHeaders, validate)
                 }
-                if (!result.isNullOrBlank()) cachedClearance = result to System.currentTimeMillis()
+                if (!result.isNullOrBlank()) {
+                    cachedClearance = result to System.currentTimeMillis()
+                    cachedHost = host
+                }
                 result
             } finally {
                 bypassMutex.unlock()
@@ -227,7 +233,7 @@ object CfBypass {
         bypassMutex.lock()
         return try {
             val cached = cachedClearance
-            if (cached != null && System.currentTimeMillis() - cached.second < CACHE_TTL && cached.first.contains(host)) {
+            if (cached != null && System.currentTimeMillis() - cached.second < CACHE_TTL && cachedHost == host) {
                 return cached.first
             }
             val result = withContext<String?>(Dispatchers.Main) {
@@ -304,7 +310,10 @@ object CfBypass {
             try { webView?.destroy() } catch (_: Exception) {}
             }
         }
-        if (!result.isNullOrBlank()) cachedClearance = result to System.currentTimeMillis()
+        if (!result.isNullOrBlank()) {
+            cachedClearance = result to System.currentTimeMillis()
+            cachedHost = host
+        }
         result
     } finally {
         bypassMutex.unlock()
