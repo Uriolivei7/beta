@@ -84,6 +84,16 @@ object CfBypass {
     private fun cleanUa(wv: WebView): String =
         wv.settings.userAgentString.orEmpty().replace("; wv", "").ifBlank { CHROME_UA }
 
+    /** Igual criterio que el provider: `challenge-platform` solo es un script, no un challenge. */
+    private fun isChallengeHtml(html: String): Boolean {
+        val l = html.lowercase()
+        val title = l.contains("<title>just a moment") || l.contains("just a moment...") ||
+            l.contains("<title>un momento") || l.contains("attention required")
+        val box = l.contains("cf-challenge-running") || l.contains("challenge-error-text") ||
+            l.contains("cf_chl_opt") || l.contains("verify you are human")
+        return title && (box || html.length < 15000)
+    }
+
     fun cachedHtml(url: String): String? = htmlCache[url]
 
     /** Trae el HTML renderizado con un WebView oculto y UA nativo; cachea por URL. */
@@ -120,9 +130,7 @@ object CfBypass {
                                 } catch (_: Exception) {
                                     ""
                                 }
-                                val challenge = html.contains("Just a moment") ||
-                                    html.contains("challenge-platform") || html.contains("cf_chl")
-                                if (html.length > 500 && !challenge && !state.isCompleted) state.complete(html)
+                                if (html.length > 500 && !isChallengeHtml(html) && !state.isCompleted) state.complete(html)
                             }
                         }
                     }
@@ -222,9 +230,7 @@ object CfBypass {
                                 ""
                             }
                             renderedHtml = html
-                            val challenge = html.contains("Just a moment") ||
-                                html.contains("challenge-platform") || html.contains("cf_chl") ||
-                                html.contains("Attention Required")
+                            val challenge = isChallengeHtml(html)
                             Log.d(TAG, "dialog html len=${html.length} challenge=$challenge")
                             if (html.isNotBlank() && !challenge) htmlReady = true
                             if (challenge) challengeSeen = true

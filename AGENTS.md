@@ -6337,3 +6337,18 @@ El servidor **duplica el escape**: envía `\\"` (dos barras + comilla) donde un 
 **Verificado**: Kotlin aislado (jvm-target 11) **0 errores** en los 4 módulos. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home/búsqueda/detalle/episodio. Esperado en `adb logcat -s AnimeNINJA:V`: `fetchHtml oculto: ... UA=Mozilla/5.0 (Linux; Android ...)`, `fetchHtml OK len=...`, `HTML caché CF len=...`, sin `CF challenge no resuelto`. Si el HTML sigue siendo challenge tras 30 s, el sitio desafía también al WebView en ese dispositivo/red y no queda fix desde el plugin (la vía anterior cs3d con VPN sería la única).
+
+## NinjaProvider v12 — falso positivo del detector de Cloudflare (21 Dic 2026)
+
+**Log del usuario (v11, 12:31)**: `BUILD v11 cargado`, `app.get` da 403 con len≈5200 en todas las secciones, `fetchHtml oculto ... UA=Mozilla/5.0 (Linux; Android...)` corre pero al cabo de 30 s dice `fetchHtml sin HTML válido`. El diálogo carga `dialog html len=45596 challenge=true` con **`dialog probe="none"`**, y después `WebView devolvió vacío`.
+
+**Causa raíz**: `isCfChallenge()` y el chequeo interno de `CfBypass` marcaban cualquier HTML que contuviera `challenge-platform` / `cf-chl` como challenge. Ese string es **el script de Cloudflare incluido en las páginas normales** del sitio (mismo falso positivo ya documentado en Anizone v13). Prueba decisiva: `probe="none"` → el texto del body no contiene "Just a moment"; y 45596 bytes es el tamaño de una página DooPlay real (no el challenge de ~5 KB). El HTML bueno estaba siendo descartado.
+
+**Fix v12**:
+1. `isCfChallenge()` (NinjaProvider) y `isChallengeHtml()` (CfBypass) ahora exigen **título de challenge** (`<title>just a moment`, `un momento`, `attention required`) **y** el cuadro real (`cf-challenge-running`, `challenge-error-text`, `cf_chl_opt`, `verify you are human`) o una página pequeña (<15 KB). `challenge-platform` ya no basta.
+2. `fetchHtml` y el dialog usan ese mismo criterio, así que el HTML de 45 KB se acepta y se cachea.
+3. Huella `BUILD v12 cargado - detector CF corregido (script != challenge)`. Versión **12** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Verificado**: Kotlin aislado (jvm-target 11) **0 errores** en los 4 módulos. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir el home. Esperado: `fetchHtml OK len=45000+` o `HTML del dialog CF len=45596`, filas con tarjetas, y que desaparezca `WebView devolvió vacío`. Si el HTML resulta ser challenge auténtico, aparecerá `CF challenge no resuelto` y no habrá fix desde el plugin.

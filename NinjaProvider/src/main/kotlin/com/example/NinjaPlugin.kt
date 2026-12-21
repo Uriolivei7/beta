@@ -8,7 +8,7 @@ import android.content.Context
 @CloudstreamPlugin
 class NinjaPlugin : Plugin() {
     override fun load(context: Context) {
-        Log.i("AnimeNINJA", "BUILD v11 cargado - CF como AnimeOnsen: UA nativo + fetch oculto")
+        Log.i("AnimeNINJA", "BUILD v12 cargado - detector CF corregido (script != challenge)")
         NinjaProvider.pluginContext = context
         registerMainAPI(NinjaProvider())
     }

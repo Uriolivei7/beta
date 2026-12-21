@@ -122,9 +122,19 @@ class NinjaProvider : MainAPI() {
     // devuelve el HTML real, se reintenta con un WebView (Chromium real).
     // ------------------------------------------------------------------
 
-    private fun isCfChallenge(html: String): Boolean =
-        html.contains("Just a moment") || html.contains("challenge-platform") ||
-            html.contains("cf-chl") || html.contains("Attention Required")
+    /**
+     * `challenge-platform` está como script en las páginas normales protegidas: no basta
+     * para declarar challenge (falso positivo que tiraba el HTML real del WebView).
+     * Exigimos título de challenge, o el cuadro real en una página pequeña.
+     */
+    private fun isCfChallenge(html: String): Boolean {
+        val l = html.lowercase()
+        val title = l.contains("<title>just a moment") || l.contains("just a moment...") ||
+            l.contains("<title>un momento") || l.contains("attention required")
+        val box = l.contains("cf-challenge-running") || l.contains("challenge-error-text") ||
+            l.contains("cf_chl_opt") || l.contains("verify you are human")
+        return title && (box || html.length < 15000)
+    }
 
     private suspend fun getDoc(
         url: String,
