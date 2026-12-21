@@ -472,15 +472,14 @@ class AnimeonsenProvider : MainAPI() {
             val videoUrl = res.uri.stream
 
             if (videoUrl.isNotEmpty()) {
+                // Cloudflare del CDN y de subtítulos bloquea el UA Chrome/Windows (403),
+                // pero sirve 200 con el UA de la app. Medido en vivo sobre MPD y .vtt.
                 val cdnHeaders = mapOf(
                     "Authorization" to "Bearer $token",
                     "Referer" to "https://www.animeonsen.xyz/",
                     "Origin" to "https://www.animeonsen.xyz",
-                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-                            "(KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
-                    "Accept" to "*/*",
-                    "Accept-Language" to "en-US,en;q=0.9",
-                    "Connection" to "keep-alive"
+                    "User-Agent" to userAgent,
+                    "Accept" to "*/*"
                 )
 
                 res.uri.subtitles?.forEach { (langPrefix, subUrl) ->
@@ -492,7 +491,7 @@ class AnimeonsenProvider : MainAPI() {
                                 "Authorization" to "Bearer $token",
                                 "Origin" to "https://www.animeonsen.xyz",
                                 "Referer" to "https://www.animeonsen.xyz/",
-                                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+                                "User-Agent" to userAgent
                             )
                         }
                     )

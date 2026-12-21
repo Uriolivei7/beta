@@ -6301,3 +6301,22 @@ El servidor **duplica el escape**: envía `\\"` (dos barras + comilla) donde un 
 **Verificado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y probar búsqueda + reproducción. Esperado: al abrir el plugin aparece el spinner con "Verificando Cloudflare…" ~1-2 s y se cierra solo; nunca se ve el JSON. En log: `dialog probe="none"`, `CF dialog: contenido listo`, `apiText caché WebView .../search/...` y `loadLinks caché WebView (N chars)`.
+
+## AnimeonsenProvider v21 — UA de app para video y subtítulos (21 Dic 2026)
+
+**Log del usuario (v20, 11:27)**: v20 confirmado — `BUILD v20 cargado`, `prefetchJson guardados=7 de 7`, `apiText caché WebView` para principal/géneros/búsqueda/detalle/episodios, `loadLinks caché WebView (3605 chars)` → `loadLinks API OK code=200`, 8 subtítulos emitidos, `Loaded ExtractorLink(... DASH)`. El usuario confirma que **main page, search, load y loadLinks ya funcionan** y pregunta por qué no aparece el diálogo "Verificando Cloudflare": es porque con v19 `apiText` lee la caché del WebView **oculto** antes de pedir, así que `CfBypass.solve()` (el diálogo visible) ya no se llama. Es el comportamiento esperado.
+
+**Fallo restante**: reproductor `ERROR_CODE_IO_BAD_HTTP_STATUS (2004)` — `CronetDataSource` recibe **403** al pedir `https://cdn.animeonsen.xyz/video/mp4-dash/<id>/4/manifest.mpd`.
+
+**Causa raíz (matriz medida desde PC con token fresco)**: el CDN devuelve **200 `application/dash+xml`** (8094 B, MPD válido) con `Authorization + Origin + Referer` y UA `okhttp/4.12.0`, `Aniyomi/App (mobile)` o Android; devuelve **403 challenge** con el UA Windows/Chrome/146 que el provider ponía en `cdnHeaders`. Igual para los subtítulos: `/subtitles/<id>/es-LA/4?format=vtt` da 200 con UA Aniyomi y 403 con UA Chrome. No es el capacitor ni el token: es el UA.
+
+**Fix v21**:
+1. `cdnHeaders` del `ExtractorLink`: UA = `userAgent` (`Aniyomi/App (mobile)`), se quitan `Accept-Language` y `Connection` (innecesarios). Mantiene Authorization/Referer/Origin/Accept.
+2. Headers de los `SubtitleFile`: mismo UA (`userAgent`) en vez del Chrome recortado.
+3. Huella `BUILD v21 cargado - UA app en video y subtitulos`. Versión **21** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Verificado**: Kotlin aislado (jvm-target 11) **0 errores**; MPD y subtítulos medidos en vivo con ambos UAs. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y reproducir Jujutsu Kaisen EP4. Esperado: `loadOnlinePlayer ... User-Agent=Aniyomi/App (mobile)` y el MPD/segmentos en 200 sin `playerError`. Los subtítulos deben cargar con el mismo UA.
+
+**SEGURIDAD**: el último log del usuario incluye el JWT Bearer completo en varias líneas. Es un secreto de sesión (válido ~10 días): no volver a pegarlo en logs compartidos. Si se comparte, conviene renovar la sesión del sitio.
