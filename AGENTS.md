@@ -6110,3 +6110,15 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: un solo diálogo que se cierra solo (`cf_clearance obtenida en dialog`), `Logs: reintentando API con cf_clearance...` y la lista carga; los 6 géneros reutilizan la cookie sin abrir diálogos. Si tras 30 s no hay clearance, queda `CF dialog timeout sin cf_clearance ni HTML` y no hay más fix desde el plugin.
+
+## CI fallida #2861 — 429 de Maven Central (21 Dic 2026)
+
+**Run**: `https://github.com/Uriolivei7/beta/actions/runs/50715731374/job/156496341346` (commit `6360add`). Todos los pasos verdes salvo `Build status` (exit 1 → `BUILD_OK=0`); las 3 tentativas fallaron. Consecuencia: `builds` quedó **sin ningún `.cs3`** (el commit anterior tenía ~80).
+
+**Causa real (log pegado por el usuario)**: `A problem occurred configuring root project 'beta' > Could not resolve all artifacts for configuration 'classpath'` con **HTTP 429 Too Many Requests** de `https://repo.maven.apache.org/maven2/...` para todas las dependencias (kotlin-serialization, kotlin-gradle-plugin, AGP 8.13.2, asm, grpc, protobuf…). No es un error de código: el workflow usaba `./gradlew make --continue --stacktrace --refresh-dependencies --no-build-cache`, que **fuerza re-descargar todo** en cada intento desde la IP compartida del runner y Maven Central limitó.
+
+**Fix (`.github/workflows/build.yml`)**:
+1. Quitados `--refresh-dependencies --no-build-cache`: se usan la caché de Gradle/dependencias que ya configura `gradle/actions/setup-gradle@v4`.
+2. Espera entre intentos 30 s → 60 s para dejar pasar posibles cooldowns de 429.
+
+**Estado**: cambio solo en el workflow; **no compilado ni pusheado** (regla del repo). El usuario debe hacer push y re-ejecutar el workflow; esperado: `BUILD_OK=1`, los ~88 `.cs3` se regeneran en `builds` y el run queda verde. Si vuelve a aparecer 429 con la caché activa, subir el backoff o cambiar el orden de repositorios, pero no hace falta tocar providers.

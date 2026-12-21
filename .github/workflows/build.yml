@@ -64,14 +64,14 @@ jobs:
           echo "BUILD_OK=0" >> $GITHUB_ENV
           for i in 1 2 3; do
             echo "=== Intento $i de build ==="
-            if ./gradlew make --continue --stacktrace --refresh-dependencies --no-build-cache; then
+            if ./gradlew make --continue --stacktrace; then
               echo "BUILD_OK=1" >> $GITHUB_ENV
               break
             else
               BUILD_EXIT=$?
-              echo "Intento $i fallo (exit=$BUILD_EXIT), esperando 30s..."
+              echo "Intento $i fallo (exit=$BUILD_EXIT), esperando 60s..."
             fi
-            sleep 30
+            sleep 60
           done
 
       - name: Copy built plugins
