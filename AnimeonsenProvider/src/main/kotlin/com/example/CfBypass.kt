@@ -75,7 +75,7 @@ object CfBypass {
     private fun cleanUa(wv: WebView): String = wv.settings.userAgentString.orEmpty()
         .ifBlank { "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" }
 
-    private suspend fun solveWithDialog(activity: Activity, pageUrl: String, waitMs: Long): String? =
+    private suspend fun solveWithDialog(activity: Activity, pageUrl: String, waitMs: Long, extraHeaders: Map<String, String> = emptyMap()): String? =
         withContext(Dispatchers.Main) {
             var dialog: Dialog? = null
             var webView: WebView? = null
@@ -143,7 +143,7 @@ object CfBypass {
                 }
                 Log.d(TAG, "CF dialog visible: ${pageUrl.take(90)} UA=${ua.take(50)}")
                 dialog.show()
-                wv.loadUrl(pageUrl)
+                wv.loadUrl(pageUrl, extraHeaders)
 
                 val deadline = System.currentTimeMillis() + waitMs
                 while (System.currentTimeMillis() < deadline) {
@@ -174,7 +174,7 @@ object CfBypass {
             }
         }
 
-    suspend fun solve(pageUrl: String, appCtx: Context, waitMs: Long = 45000L): String? {
+    suspend fun solve(pageUrl: String, appCtx: Context, waitMs: Long = 45000L, extraHeaders: Map<String, String> = emptyMap()): String? {
         challengeUnresolved = false
         val host = pageUrl.substringAfter("//").substringBefore("/")
         cachedClearance?.let { (cookies, ts) ->
@@ -192,7 +192,7 @@ object CfBypass {
                     return cached.first
                 }
                 val result = withContext<String?>(Dispatchers.Main) {
-                    solveWithDialog(activity, pageUrl, 30000L)
+                    solveWithDialog(activity, pageUrl, 30000L, extraHeaders)
                 }
                 if (!result.isNullOrBlank()) cachedClearance = result to System.currentTimeMillis()
                 result
@@ -263,7 +263,7 @@ object CfBypass {
                 }
             }
             Log.d(TAG, "renderizando ${pageUrl.take(100)} UA=${ua.take(60)}")
-            wv.loadUrl(pageUrl, mapOf("User-Agent" to ua))
+            wv.loadUrl(pageUrl, extraHeaders + mapOf("User-Agent" to ua))
             val ticks = (waitMs / 800L).toInt().coerceAtLeast(1)
             repeat(ticks) {
                 if (done) return@repeat

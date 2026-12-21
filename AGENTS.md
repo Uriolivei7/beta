@@ -6138,3 +6138,16 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: el diálogo ocupa la pantalla, carga `api.animeonsen.xyz/...`, muestra el challenge (o lo resuelve), aparece `cf_clearance obtenida en dialog` y luego `Logs: reintentando API con cf_clearance...` con la lista cargando. Si el challenge no aparece en ese host, el log dirá `CF dialog timeout sin cf_clearance ni HTML`.
+
+## AnimeonsenProvider v10 — token Bearer en el diálogo CF (20 Dic 2026)
+
+**Log del usuario (v9)**: el diálogo carga la URL correcta de la API, pero el body tiene `len=233 challenge=false` y el usuario ve **status 401** en el diálogo. Es decir: Cloudflare dejó pasar al WebView, pero el endpoint exige `Authorization: Bearer`, así que responde 401 (una página HTML pequeña con `<html`, que hacía creer `htmlReady`) y nunca se emite `cf_clearance`; el API desde OkHttp sigue 403.
+
+**Fix v10**:
+1. `CfBypass.solve()` acepta `extraHeaders` y los pasa a `wv.loadUrl(...)` (tanto en el diálogo visible como en el fallback).
+2. `apiText` y `loadLinks` pasan `Authorization: Bearer <token>` al abrir el diálogo.
+3. Huella `BUILD v10 cargado - CF dialog con token Bearer`. Versión **10** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: el WebView ya no da 401. Si Cloudflare challengea ese request, se resuelve y aparece `cf_clearance obtenida en dialog` + `Logs: reintentando API con cf_clearance...`. Si el WebView obtiene 200 JSON **sin** challenge, no habrá `cf_clearance` y el bucle terminará en `CF dialog timeout...`: eso confirmaría que Cloudflare desafía solo al cliente OkHttp del plugin y que la cookie del WebView no es transferible; en ese caso no queda fix de parser.
