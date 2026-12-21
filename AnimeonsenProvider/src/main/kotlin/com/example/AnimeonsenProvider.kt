@@ -44,6 +44,10 @@ class AnimeonsenProvider : MainAPI() {
     private fun sanitizeJson(s: String): String = s.replace("\\\\\"", "\\\"")
 
     private suspend fun apiText(url: String, headers: Map<String, String>, timeoutSec: Long = 12L): String? {
+        CfBypass.cachedJson(url)?.let { cached ->
+            Log.d(TAG, "Logs: apiText caché WebView $url (${cached.length} chars)")
+            return sanitizeJson(cached)
+        }
         fun isBlocked(code: Int, body: String): Boolean =
             code != 200 || body.contains("Just a moment", true) ||
                 body.contains("challenge-platform", true) || body.trimStart().startsWith("<")
@@ -232,11 +236,18 @@ class AnimeonsenProvider : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> {
         val token = getAuthToken() ?: return emptyList()
         val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
+        val searchUrl = "$apiUrl/search/$encodedQuery"
+        val searchHeaders = mapOf(
+            "Authorization" to "Bearer $token",
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+            "Origin" to "https://www.animeonsen.xyz",
+            "Referer" to "https://www.animeonsen.xyz/",
+            "Accept" to "application/json, text/plain, */*"
+        )
+        pluginContext?.let { CfBypass.prefetchJson(listOf(searchUrl), it, searchHeaders) }
         return try {
-            val response = apiText(
-                "$apiUrl/search/$encodedQuery",
-                mapOf("Authorization" to "Bearer $token")
-            ) ?: return emptyList()
+            val response = apiText(searchUrl, searchHeaders) ?: return emptyList()
             val res = AppUtils.parseJson<SearchResponseDto>(response)
             res.result?.map { it.toSearchResponse() } ?: emptyList()
         } catch (e: Exception) {
@@ -390,8 +401,24 @@ class AnimeonsenProvider : MainAPI() {
             fun isBlocked(code: Int, body: String) = code != 200 ||
                 body.contains("challenge-platform", true) || body.trimStart().startsWith("<")
 
-            val first = fetch(request)
-            var (code, body) = first
+            val videoEndpoint = "$apiUrl/content/$cleanPath"
+            pluginContext?.let { ctx ->
+                CfBypass.prefetchJson(listOf(videoEndpoint), ctx, mapOf(
+                    "Authorization" to "Bearer $token",
+                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                            "(KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+                    "Origin" to "https://www.animeonsen.xyz",
+                    "Referer" to "https://www.animeonsen.xyz/",
+                    "Accept" to "application/json, text/plain, */*"
+                ))
+            }
+            val cachedVideo = CfBypass.cachedJson(videoEndpoint)
+            var (code, body) = if (!cachedVideo.isNullOrBlank()) {
+                Log.d(TAG, "Logs: loadLinks caché WebView (${cachedVideo.length} chars)")
+                200 to cachedVideo
+            } else {
+                fetch(request)
+            }
             if (isBlocked(code, body)) {
                 val ctx = pluginContext
                 val validate: suspend (String) -> Boolean = { c ->
@@ -433,7 +460,7 @@ class AnimeonsenProvider : MainAPI() {
                 }
             }
             if (isBlocked(code, body)) {
-                Log.w(TAG, "Logs: loadLinks API bloqueada HTTP=$code challenge=${body.contains("challenge-platform", true)}")
+                Log.w(TAG, "Logs: loadLinks API bloqueada HTTP=$code challenge=${body.contains("challenge-platform", true)} url=$videoEndpoint")
                 return false
             }
             Log.d(TAG, "Logs: loadLinks API OK code=$code")

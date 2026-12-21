@@ -8,7 +8,7 @@ import android.util.Log
 @CloudstreamPlugin
 class AnimeonsenPlugin: Plugin() {
     override fun load(context: Context) {
-        Log.i("AnimeOnsen", "BUILD v18 cargado - proxy posters + prefetch load")
+        Log.i("AnimeOnsen", "BUILD v20 cargado - dialog con loader, sin JSON visible")
         AnimeonsenProvider.pluginContext = context
         registerMainAPI(AnimeonsenProvider())
     }

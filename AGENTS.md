@@ -6271,3 +6271,33 @@ El servidor **duplica el escape**: envía `\\"` (dos barras + comilla) donde un 
 **Verificado**: Kotlin aislado (jvm-target 11) **0 errores**; matriz de UAs y proxies medida desde PC. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home + un anime. Esperado: `ImageProxy escuchando en <puerto>`, `prefetchJson guardados=3 de 3` al abrir el detalle, `Logs: Detalles obtenidos`, episodios y posters visibles. En reproducción: `loadLinks API OK`. Si los posters siguen sin verse, revisar si CloudStream bloquea `http://127.0.0.1` (en Retrotve funciona, así que no debería).
+
+## AnimeonsenProvider v19 — prefetch en search y loadLinks (21 Dic 2026)
+
+**Log del usuario (v18, 10:59)**: v18 confirmado — `prefetchJson guardados=7 de 7`, `ImageProxy escuchando en 34247`, `prefetchJson guardados=2 de 3` al abrir cada ficha, `Detalles obtenidos`, `=== Load completo para Hellsing Ultimate / Evangelion 2.0 / DANDADAN ===`, `Subtitle API OK`. El usuario confirma que **main page y load ya están bien**. Quedaban:
+1. `API bloqueada HTTP=403 challenge=true url=https://api.animeonsen.xyz/v4/search/jujutsu` (10:59:59 → 11:00:19, ~20 s): `search()` no prefetcheaba y además pasaba solo `Authorization`, sin Origin/Referer/UA/Accept.
+2. `loadLinks reintentando con cf_clearance` → 20 s después `loadLinks API bloqueada HTTP=403 challenge=true` → "enlaces no encontrados". El log no mostraba la URL del endpoint de video y el `fetchJson` de respaldo no devolvía nada.
+
+**Fix v19**:
+1. `CfBypass.cachedJson(url)` público; `apiText` lo consulta **antes** de cualquier `app.get` → si el prefetch ya trajo el JSON, devuelve saneado al instante (antes hacía un GET 403 + reintento con cookie innecesarios).
+2. `search()` usa el set completo de headers (UA/Origin/Referer/Accept) y prefetchea `$apiUrl/search/<q>` antes de `apiText`.
+3. `loadLinks()` prefetchea `$apiUrl/content/<cleanPath>` con el set completo, lee la caché **antes** del OkHttp directo, y el log de bloqueo ahora incluye `url=$videoEndpoint` para diagnosticar si vuelve a fallar.
+4. Huella `BUILD v19 cargado - prefetch search y loadLinks`. Versión **19** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Verificado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y probar búsqueda + reproducción. Esperado: `apiText caché WebView .../search/...` y resultados; `loadLinks caché WebView (N chars)` y `loadLinks API OK`. Si `loadLinks` sigue bloqueado, el log dirá la URL exacta y habrá que mirar si ese endpoint necesita otro header/cookie distinto.
+
+## AnimeonsenProvider v20 — diálogo con loader en vez del JSON (21 Dic 2026)
+
+**Pedido del usuario**: el diálogo visible de Cloudflare muestra el `<pre>` con el JSON que está cargando; quiere que se vea una animación / mensaje de "verificando Cloudflare", y que el WebView solo aparezca si hace falta interacción.
+
+**Fix v20 (`CfBypass.solveWithDialog`)**:
+1. El WebView arranca `View.INVISIBLE` y encima se añade un overlay `LinearLayout` con fondo oscuro semitransparente, `ProgressBar` indeterminado y el texto "Verificando Cloudflare…".
+2. `PROBE_JS`: si el estado es `click` o `blocked`, se hace visible el WebView y se oculta el overlay (para que el usuario pueda completar un desafío real).
+3. Red de seguridad: si después de 5 s no se resolvió (`htmlReady`/`cf_clearance`), se muestra el WebView igualmente y se oculta el loader. En este provider el challenge se auto-resuelve en ~1-2 s (`dialog html len=6329 challenge=false`), así que el usuario solo ve el spinner.
+4. Huella `BUILD v20 cargado - dialog con loader, sin JSON visible`. Versión **20** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente). Incluye además los cambios de v19 (prefetch en `search` y `loadLinks`, `apiText` con caché primero) por si aún no se compiló esa versión.
+
+**Verificado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y probar búsqueda + reproducción. Esperado: al abrir el plugin aparece el spinner con "Verificando Cloudflare…" ~1-2 s y se cierra solo; nunca se ve el JSON. En log: `dialog probe="none"`, `CF dialog: contenido listo`, `apiText caché WebView .../search/...` y `loadLinks caché WebView (N chars)`.

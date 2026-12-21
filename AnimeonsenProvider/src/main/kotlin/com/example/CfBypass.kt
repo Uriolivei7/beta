@@ -5,13 +5,19 @@ import android.app.Dialog
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.graphics.Color
 import android.util.Log
+import android.view.Gravity
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +44,9 @@ object CfBypass {
     private var challengeUnresolved = false
 
     fun wasChallengeUnresolved(): Boolean = challengeUnresolved
+
+    /** JSON ya traído por el WebView para esa URL (evita repetir peticiones bloqueadas). */
+    fun cachedJson(url: String): String? = jsonCache[url]
 
     fun takeRenderedHtml(): String? {
         val h = renderedHtml
@@ -258,12 +267,35 @@ object CfBypass {
                     userAgentString = cleanUa(wv)
                 }
                 val ua = wv.settings.userAgentString.orEmpty()
+                // El WebView carga debajo; encima mostramos solo un indicador de progreso.
+                // Si aparece un desafío que exige interacción, lo hacemos visible (ver abajo).
+                wv.visibility = View.INVISIBLE
+                var revealed = false
+                val overlay = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setBackgroundColor(Color.parseColor("#E6212129"))
+                    addView(ProgressBar(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(96, 96)
+                    })
+                    addView(TextView(activity).apply {
+                        text = "Verificando Cloudflare…"
+                        setTextColor(Color.WHITE)
+                        textSize = 16f
+                        gravity = Gravity.CENTER
+                        setPadding(0, 24, 0, 0)
+                    })
+                }
                 val holder = FrameLayout(activity).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     addView(wv, ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    ))
+                    addView(overlay, ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     ))
@@ -284,7 +316,16 @@ object CfBypass {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         Log.d(TAG, "dialog page finished=$url")
-                        wv.evaluateJavascript(PROBE_JS) { raw -> Log.d(TAG, "dialog probe=" + raw) }
+                        wv.evaluateJavascript(PROBE_JS) { raw ->
+                            Log.d(TAG, "dialog probe=" + raw)
+                            val state = raw?.trim('"') ?: ""
+                            if (state == "click" || state == "blocked") {
+                                revealed = true
+                                wv.visibility = View.VISIBLE
+                                overlay.visibility = View.GONE
+                                Log.d(TAG, "CF dialog: WebView visible para intervencion ($state)")
+                            }
+                        }
                         wv.evaluateJavascript("JSON.stringify(document.documentElement.outerHTML)") { raw ->
                             val html = try {
                                 JSONObject("{\"h\":$raw}").getString("h")
@@ -315,7 +356,14 @@ object CfBypass {
                 wv.loadUrl(pageUrl, extraHeaders)
 
                 val deadline = System.currentTimeMillis() + waitMs
+                val startedAt = deadline - waitMs
                 while (System.currentTimeMillis() < deadline) {
+                    if (!revealed && System.currentTimeMillis() - startedAt > 5000L) {
+                        revealed = true
+                        wv.visibility = View.VISIBLE
+                        overlay.visibility = View.GONE
+                        Log.d(TAG, "CF dialog: mostrando WebView tras 5s (challenge interactivo)")
+                    }
                     val cookies = cm.getCookie(pageUrl).orEmpty()
                     if (Regex("cf_clearance=[^;]{15,}").containsMatchIn(cookies)) {
                         // cs3d no confía en la cookie hasta que la petición real funciona:
