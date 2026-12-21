@@ -5,13 +5,19 @@ import android.app.Dialog
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.graphics.Color
 import android.util.Log
+import android.view.Gravity
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +34,8 @@ object CfBypass {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36"
 
     private val bypassMutex = Mutex()
+    private val htmlMutex = Mutex()
+    private val htmlCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var cachedClearance: Pair<String, Long>? = null
     private const val CACHE_TTL = 20 * 60 * 1000L
     private var renderedHtml: String? = null
@@ -72,7 +80,73 @@ object CfBypass {
 })()
 """
 
-    private fun cleanUa(wv: WebView): String = CHROME_UA
+    /** Igual que en AnimeOnsen: el UA nativo de Android pasa el challenge, el de Windows no. */
+    private fun cleanUa(wv: WebView): String =
+        wv.settings.userAgentString.orEmpty().replace("; wv", "").ifBlank { CHROME_UA }
+
+    fun cachedHtml(url: String): String? = htmlCache[url]
+
+    /** Trae el HTML renderizado con un WebView oculto y UA nativo; cachea por URL. */
+    suspend fun fetchHtml(
+        url: String,
+        appCtx: Context,
+        headers: Map<String, String>,
+        waitMs: Long = 30000L
+    ): String? {
+        htmlCache[url]?.let { return it }
+        htmlMutex.lock()
+        try {
+            htmlCache[url]?.let { return it }
+            return withContext(Dispatchers.Main) {
+                var wv: WebView? = null
+                try {
+                    wv = WebView(appCtx)
+                    val w = wv
+                    w.settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        databaseEnabled = true
+                        cacheMode = WebSettings.LOAD_NO_CACHE
+                        loadsImagesAutomatically = true
+                        userAgentString = cleanUa(w)
+                    }
+                    val state = CompletableDeferred<String?>()
+                    w.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, u: String?) {
+                            super.onPageFinished(view, u)
+                            w.evaluateJavascript("JSON.stringify(document.documentElement.outerHTML)") { raw ->
+                                val html = try {
+                                    JSONObject("{\"h\":$raw}").getString("h")
+                                } catch (_: Exception) {
+                                    ""
+                                }
+                                val challenge = html.contains("Just a moment") ||
+                                    html.contains("challenge-platform") || html.contains("cf_chl")
+                                if (html.length > 500 && !challenge && !state.isCompleted) state.complete(html)
+                            }
+                        }
+                    }
+                    Log.d(TAG, "fetchHtml oculto: ${url.take(90)} UA=${w.settings.userAgentString.orEmpty().take(45)}")
+                    w.loadUrl(url, headers)
+                    val html = withTimeoutOrNull(waitMs) { state.await() }
+                    if (!html.isNullOrBlank()) {
+                        htmlCache[url] = html
+                        Log.d(TAG, "fetchHtml OK len=${html.length}")
+                    } else {
+                        Log.w(TAG, "fetchHtml sin HTML válido tras ${waitMs}ms")
+                    }
+                    html
+                } catch (t: Throwable) {
+                    Log.w(TAG, "fetchHtml error: ${t::class.simpleName}: ${t.message}")
+                    null
+                } finally {
+                    try { wv?.destroy() } catch (_: Exception) {}
+                }
+            }
+        } finally {
+            htmlMutex.unlock()
+        }
+    }
 
     private suspend fun solveWithDialog(activity: Activity, pageUrl: String, waitMs: Long): String? =
         withContext(Dispatchers.Main) {
@@ -95,9 +169,29 @@ object CfBypass {
                     userAgentString = cleanUa(wv)
                 }
                 val ua = wv.settings.userAgentString.orEmpty()
+                wv.visibility = View.INVISIBLE
+                val overlay = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setBackgroundColor(Color.parseColor("#E6212129"))
+                    addView(ProgressBar(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(96, 96)
+                    })
+                    addView(TextView(activity).apply {
+                        text = "Verificando Cloudflare…"
+                        setTextColor(Color.WHITE)
+                        textSize = 16f
+                        gravity = Gravity.CENTER
+                        setPadding(0, 24, 0, 0)
+                    })
+                }
                 val holder = FrameLayout(activity).apply {
                     layoutParams = ViewGroup.LayoutParams(900, 1100)
                     addView(wv, ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    ))
+                    addView(overlay, ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     ))
@@ -113,7 +207,14 @@ object CfBypass {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         Log.d(TAG, "dialog page finished=$url")
-                        wv.evaluateJavascript(PROBE_JS) { raw -> Log.d(TAG, "dialog probe=" + raw) }
+                        wv.evaluateJavascript(PROBE_JS) { raw ->
+                            Log.d(TAG, "dialog probe=" + raw)
+                            val state = raw?.trim('"') ?: ""
+                            if (state == "click" || state == "blocked") {
+                                wv.visibility = View.VISIBLE
+                                overlay.visibility = View.GONE
+                            }
+                        }
                         wv.evaluateJavascript("JSON.stringify(document.documentElement.outerHTML)") { raw ->
                             val html = try {
                                 JSONObject("{\"h\":$raw}").getString("h")
@@ -132,15 +233,16 @@ object CfBypass {
                 }
                 Log.d(TAG, "CF dialog visible: ${pageUrl.take(90)} UA=${ua.take(50)}")
                 dialog.show()
-                wv.loadUrl(pageUrl, mapOf(
-                    "User-Agent" to ua,
-                    "Sec-CH-UA" to "\"Chromium\";v=\"127\", \"Not-A.Brand\";v=\"24\"",
-                    "Sec-CH-UA-Mobile" to "?0",
-                    "Sec-CH-UA-Platform" to "\"Windows\""
-                ))
+                wv.loadUrl(pageUrl, mapOf("User-Agent" to ua))
 
                 val deadline = System.currentTimeMillis() + waitMs
+                val startedAt = deadline - waitMs
                 while (System.currentTimeMillis() < deadline) {
+                    if (System.currentTimeMillis() - startedAt > 5000L && wv.visibility != View.VISIBLE) {
+                        wv.visibility = View.VISIBLE
+                        overlay.visibility = View.GONE
+                        Log.d(TAG, "CF dialog: mostrando WebView tras 5s")
+                    }
                     val cookies = cm.getCookie(pageUrl).orEmpty()
                     if (Regex("cf_clearance=[^;]{15,}").containsMatchIn(cookies)) {
                         Log.d(TAG, "cf_clearance obtenida en dialog (${cookies.length} chars)")
@@ -150,11 +252,7 @@ object CfBypass {
                         Log.d(TAG, "CF dialog: HTML renderizado listo, reutilizando sin clearance")
                         break
                     }
-                    if (challengeSeen) {
-                        challengeUnresolved = true
-                        Log.w(TAG, "CF dialog: challenge no resuelto en WebView, abortando sin esperar")
-                        break
-                    }
+                    // Antes abortábamos aquí; el challenge es automático y se resuelve solo.
                     delay(1000L)
                 }
                 if (!htmlReady) Log.w(TAG, "CF dialog timeout sin cf_clearance ni HTML")

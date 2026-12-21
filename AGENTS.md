@@ -6320,3 +6320,20 @@ El servidor **duplica el escape**: envía `\\"` (dos barras + comilla) donde un 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y reproducir Jujutsu Kaisen EP4. Esperado: `loadOnlinePlayer ... User-Agent=Aniyomi/App (mobile)` y el MPD/segmentos en 200 sin `playerError`. Los subtítulos deben cargar con el mismo UA.
 
 **SEGURIDAD**: el último log del usuario incluye el JWT Bearer completo en varias líneas. Es un secreto de sesión (válido ~10 días): no volver a pegarlo en logs compartidos. Si se comparte, conviene renovar la sesión del sitio.
+
+## NinjaProvider v11 — port del bypass de AnimeOnsen (21 Dic 2026)
+
+**Contexto**: AnimeOnsen v21 quedó funcionando de extremo a extremo (home/search/load/loadLinks/MPD/segmentos/subtítulos con libass, sin `playerError`). El usuario pidió aplicar lo mismo a AnimeNINJA (`veranime.ninja`), que ahora está tras Cloudflare con challenge **automático** (sin casilla que marcar).
+
+**Estado anterior (v10)**: `cleanUa` forzaba UA Chrome/127 Windows + `Sec-CH-UA-Platform: Windows`; el WebView seguía viendo `challenge=true` y se abortaba apenas aparecía (`challengeUnresolved = true`), así que home/search/load devolvían vacío. Medido desde PC: las 3 rutas (`/`, `/?s=`, `/anime/...`) dan 403 challenge con UA node/okhttp/Windows/Android (el WebView del dispositivo es el único que puede pasar).
+
+**Fix v11 (idéntico al patrón de AnimeOnsen)**:
+1. `CfBypass.cleanUa()` usa el **UA nativo del WebView** (solo quita `; wv`), sin suplantar Windows; se eliminan los headers `Sec-CH-UA*` forzados.
+2. `CfBypass.fetchHtml(url, ctx, headers, waitMs)`: WebView **oculto**, UA nativo, vuelca `document.documentElement.outerHTML`, espera a que no contenga marcadores de challenge y guarda el HTML en `htmlCache` por URL. Serializado con `htmlMutex` (un solo WebView vivo).
+3. `getDoc()`: consulta `cachedHtml(url)` antes de cualquier `app.get`; si la respuesta es challenge, llama a `fetchHtml` **quitando el `User-Agent` Windows** de `browserHeaders` (para que el WebView use el nativo) y parsea el HTML devuelto. El early-return por `wasChallengeUnresolved()` queda después de estas vías, ya que el challenge es automático.
+4. Diálogo con loader (ProgressBar + "Verificando Cloudflare…") y WebView invisible; se muestra solo si el probe detecta `click`/`blocked` o si pasan 5 s sin resolver.
+5. Huella `BUILD v11 cargado - CF como AnimeOnsen: UA nativo + fetch oculto`. Versión **11** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Verificado**: Kotlin aislado (jvm-target 11) **0 errores** en los 4 módulos. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home/búsqueda/detalle/episodio. Esperado en `adb logcat -s AnimeNINJA:V`: `fetchHtml oculto: ... UA=Mozilla/5.0 (Linux; Android ...)`, `fetchHtml OK len=...`, `HTML caché CF len=...`, sin `CF challenge no resuelto`. Si el HTML sigue siendo challenge tras 30 s, el sitio desafía también al WebView en ese dispositivo/red y no queda fix desde el plugin (la vía anterior cs3d con VPN sería la única).

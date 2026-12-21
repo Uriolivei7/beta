@@ -11,11 +11,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.TimeUnit
 
-/**
- * Las imágenes de api.animeonsen.xyz desafían a Cloudflare cuando llegan con UA de Chrome
- * (el que usa Coil en CloudStream), pero responden 200 con UA de OkHttp/Android.
- * Servimos cada póster desde 127.0.0.1 con un UA que pasa; ExoPlayer/Coil ve una URL local.
- */
 object AnimeOnsenImageProxy {
     private const val TAG = "AnimeOnsen"
     private var server: ServerSocket? = null

@@ -45,7 +45,6 @@ object CfBypass {
 
     fun wasChallengeUnresolved(): Boolean = challengeUnresolved
 
-    /** JSON ya traído por el WebView para esa URL (evita repetir peticiones bloqueadas). */
     fun cachedJson(url: String): String? = jsonCache[url]
 
     fun takeRenderedHtml(): String? {
@@ -54,7 +53,6 @@ object CfBypass {
         return h
     }
 
-    /** Texto plano renderizado: para endpoints JSON devuelve el JSON del body. */
     fun takeRenderedText(): String? {
         val t = renderedText
         renderedText = null
@@ -159,7 +157,6 @@ object CfBypass {
         }
     }
 
-    /** Trae TODOS los endpoints de una vez en un solo WebView (evita N WebViews en serie). */
     suspend fun prefetchJson(
         urls: List<String>,
         appCtx: Context,
@@ -267,8 +264,7 @@ object CfBypass {
                     userAgentString = cleanUa(wv)
                 }
                 val ua = wv.settings.userAgentString.orEmpty()
-                // El WebView carga debajo; encima mostramos solo un indicador de progreso.
-                // Si aparece un desafío que exige interacción, lo hacemos visible (ver abajo).
+
                 wv.visibility = View.INVISIBLE
                 var revealed = false
                 val overlay = LinearLayout(activity).apply {
@@ -366,8 +362,7 @@ object CfBypass {
                     }
                     val cookies = cm.getCookie(pageUrl).orEmpty()
                     if (Regex("cf_clearance=[^;]{15,}").containsMatchIn(cookies)) {
-                        // cs3d no confía en la cookie hasta que la petición real funciona:
-                        // una página de challenge reparte cookie antes de terminar.
+
                         val ok = validate == null || withContext(Dispatchers.IO) {
                             runCatching { validate(cookies) }.getOrDefault(false)
                         }
@@ -380,12 +375,11 @@ object CfBypass {
                     if (htmlReady) {
                         Log.d(TAG, "CF dialog: contenido listo, reutilizando respuesta del WebView")
                         val allCookies = cm.getCookie(pageUrl).orEmpty()
-                        delay(400L) // espera al callback que guarda el texto/JSON renderizado
+                        delay(400L)
                         if (allCookies.isNotBlank()) return@withContext allCookies
                         break
                     }
-                    // No abortar al primer challenge: en este sitio se resuelve solo
-                    // en unos segundos (verificado en cs3d). Se espera hasta el deadline.
+
                     delay(1000L)
                 }
                 if (!htmlReady) {

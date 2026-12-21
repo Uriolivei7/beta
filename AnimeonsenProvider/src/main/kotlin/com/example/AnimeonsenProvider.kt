@@ -40,7 +40,6 @@ class AnimeonsenProvider : MainAPI() {
             .trim().takeIf { it.startsWith("{") || it.startsWith("[") }
     }
 
-    /** El API duplica el escape de las comillas en los títulos: \\" -> \". */
     private fun sanitizeJson(s: String): String = s.replace("\\\\\"", "\\\"")
 
     private suspend fun apiText(url: String, headers: Map<String, String>, timeoutSec: Long = 12L): String? {
@@ -65,7 +64,6 @@ class AnimeonsenProvider : MainAPI() {
         }
 
         if (isBlocked(code, body)) {
-            // El WebView oculto (CloudflareKiller) se cuelga; el diálogo visible sí resuelve.
             val ctx = pluginContext
             val authHeaders = getAuthToken()?.let { mapOf("Authorization" to "Bearer $it") } ?: emptyMap()
             val validate: suspend (String) -> Boolean = { c ->
@@ -91,7 +89,6 @@ class AnimeonsenProvider : MainAPI() {
                 }
             }
             if (isBlocked(code, body)) {
-                // Cloudflare desafía solo a OkHttp: el WebView ya trae el JSON del endpoint.
                 val rendered = jsonFromRendered(CfBypass.takeRenderedHtml())
                     ?: CfBypass.takeRenderedText()?.trim()?.takeIf { it.startsWith("{") || it.startsWith("[") }
                 val json = if (ctx != null)
@@ -472,8 +469,6 @@ class AnimeonsenProvider : MainAPI() {
             val videoUrl = res.uri.stream
 
             if (videoUrl.isNotEmpty()) {
-                // Cloudflare del CDN y de subtítulos bloquea el UA Chrome/Windows (403),
-                // pero sirve 200 con el UA de la app. Medido en vivo sobre MPD y .vtt.
                 val cdnHeaders = mapOf(
                     "Authorization" to "Bearer $token",
                     "Referer" to "https://www.animeonsen.xyz/",

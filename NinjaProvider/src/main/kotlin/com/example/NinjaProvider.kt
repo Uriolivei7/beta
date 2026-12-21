@@ -132,6 +132,10 @@ class NinjaProvider : MainAPI() {
         referer: String? = null,
         logTag: String = "page"
     ): org.jsoup.nodes.Document? {
+        CfBypass.cachedHtml(url)?.let { cached ->
+            Log.d(TAG, "[$logTag] HTML caché CF len=${cached.length}")
+            return Jsoup.parse(cached, url)
+        }
         val resp = try {
             val headers = if (referer.isNullOrBlank()) browserHeaders
                 else browserHeaders + ("Referer" to referer)
@@ -151,6 +155,19 @@ class NinjaProvider : MainAPI() {
 
         val ctx = pluginContext
         if (ctx != null) {
+            // Igual que AnimeOnsen: WebView oculto con UA nativo, sin el UA Windows de app.get.
+            val fetchHeaders = (if (referer.isNullOrBlank()) browserHeaders else browserHeaders + ("Referer" to referer)) - "User-Agent"
+            val fetched = try {
+                CfBypass.fetchHtml(url, ctx, fetchHeaders)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "[$logTag] fetchHtml error: ${e.message}")
+                null
+            }
+            if (!fetched.isNullOrBlank() && !isCfChallenge(fetched)) {
+                Log.d(TAG, "[$logTag] fetchHtml CF OK len=${fetched.length}")
+                return Jsoup.parse(fetched, url)
+            }
             val cookies = try {
                 CfBypass.solve(url, ctx)
             } catch (e: Exception) {
