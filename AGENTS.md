@@ -6078,3 +6078,17 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home/búsqueda. Esperado: la primera vez aparece el diálogo CF y se cierra solo (`dialog probe=auto`, `cf_clearance obtenida en dialog`), luego `Logs: reintentando API con cf_clearance` y la lista carga; las siguientes llamadas reutilizan la cookie por 20 min. Si el diálogo no resuelve (`challenge no resuelto en WebView`), el provider aborta con el log claro y no hay más fix posible desde el plugin.
+
+## AnimeonsenProvider v7 — quitar CloudflareKiller que colgaba (20 Dic 2026)
+
+**Log del usuario (v6)**: `BUILD v6 cargado`; `CloudflareKiller` lanza `WebViewResolver` sobre `api.animeonsen.xyz/...` y se queda hasta `InterruptedIOException: timeout` (60 s) y luego `Timed out waiting for 120000 ms` en los 6 géneros. **No aparece ningún log de `CfBypass`**: el interceptor colgaba dentro de `app.get` antes de que nuestro código pudiera detectar el challenge y llamar al diálogo.
+
+**Fix v7**:
+1. Eliminado `CloudflareKiller` (import, campo e `interceptor =`). `apiText()` hace un `app.get` normal con timeout corto (12 s) y detecta código/HTML/challenge.
+2. Si está bloqueado, llama directo a `CfBypass.solve("$mainUrl/", pluginContext)` (diálogo visible) y reintenta con `Cookie: <cf_clearance>`. El mutex de `CfBypass` hace que solo se abra un diálogo; los demás géneros reutilizan la cookie cacheada.
+3. `loadLinks` ya tenía el mismo patrón sobre su cliente OkHttp, sin cambios.
+4. Huella `BUILD v7 cargado - CF dialog sin CloudflareKiller`. Versión **7** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: aparece el diálogo CF y se cierra solo (`cf_clearance obtenida en dialog`), luego `Logs: reintentando API con cf_clearance...` y la lista carga sin los timeouts de 120 s. Si el diálogo no resuelve, ver `CF dialog: challenge no resuelto en WebView` y no hay más fix desde el plugin.

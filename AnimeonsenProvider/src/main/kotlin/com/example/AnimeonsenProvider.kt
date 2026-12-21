@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.coordinatorlayout.R.id.async
 import androidx.core.R.id.async
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.network.CloudflareKiller
 import kotlinx.coroutines.CancellationException
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
@@ -30,36 +29,46 @@ class AnimeonsenProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie)
 
     private val apiUrl = "https://api.animeonsen.xyz/v4"
-    private val cloudflareKiller = CloudflareKiller()
 
-    private suspend fun apiText(url: String, headers: Map<String, String>, timeoutSec: Long = 30L): String? {
+    private suspend fun apiText(url: String, headers: Map<String, String>, timeoutSec: Long = 12L): String? {
         fun isBlocked(code: Int, body: String): Boolean =
             code != 200 || body.contains("Just a moment", true) ||
                 body.contains("challenge-platform", true) || body.trimStart().startsWith("<")
 
-        return try {
-            var resp = app.get(url, headers = headers, timeout = timeoutSec, interceptor = cloudflareKiller)
-            var body = resp.text
-            if (isBlocked(resp.code, body)) {
-                // El WebView oculto no pasa el challenge; el diálogo visible sí (verificado en cs3d).
-                val ctx = pluginContext
-                val clearance = if (ctx != null) CfBypass.solve("$mainUrl/", ctx) else null
-                if (!clearance.isNullOrBlank()) {
-                    Log.d(TAG, "Logs: reintentando API con cf_clearance (${clearance.length} chars)")
-                    resp = app.get(url, headers = headers + ("Cookie" to clearance), timeout = timeoutSec)
-                    body = resp.text
-                }
-            }
-            if (isBlocked(resp.code, body)) {
-                Log.w(TAG, "Logs: API bloqueada HTTP=${resp.code} challenge=${body.contains("challenge-platform", true)} url=$url")
-                null
-            } else body
+        var code = 0
+        var body = ""
+        try {
+            val resp = app.get(url, headers = headers, timeout = timeoutSec)
+            code = resp.code
+            body = resp.text
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Logs: API fallo ${e.javaClass.simpleName}: ${e.message} url=$url")
-            null
+            Log.w(TAG, "Logs: API GET fallo ${e.javaClass.simpleName}: ${e.message} url=$url")
         }
+
+        if (isBlocked(code, body)) {
+            // El WebView oculto (CloudflareKiller) se cuelga; el diálogo visible sí resuelve.
+            val ctx = pluginContext
+            val clearance = if (ctx != null) CfBypass.solve("$mainUrl/", ctx) else null
+            if (!clearance.isNullOrBlank()) {
+                Log.d(TAG, "Logs: reintentando API con cf_clearance (${clearance.length} chars)")
+                try {
+                    val retry = app.get(url, headers = headers + ("Cookie" to clearance), timeout = timeoutSec)
+                    code = retry.code
+                    body = retry.text
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Logs: reintento con clearance fallo: ${e.message}")
+                }
+            }
+        }
+        if (isBlocked(code, body)) {
+            Log.w(TAG, "Logs: API bloqueada HTTP=$code challenge=${body.contains("challenge-platform", true)} url=$url")
+            return null
+        }
+        return body
     }
     private var accessToken: String? = null
     private val userAgent = "Aniyomi/App (mobile)"
