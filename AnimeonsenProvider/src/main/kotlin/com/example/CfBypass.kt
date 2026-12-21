@@ -96,30 +96,41 @@ object CfBypass {
                     domStorageEnabled = true
                     cacheMode = WebSettings.LOAD_NO_CACHE
                 }
+                val token = headers["Authorization"]?.removePrefix("Bearer ")?.replace("'", "\\'") ?: ""
+                val fetchJs = """
+(function(){
+  if (window.__pmRes) return;
+  (async function(){
+    try {
+      var r = await fetch(location.href, {headers:{'Authorization':'Bearer $token'}});
+      var t = await r.text();
+      window.__pmRes = JSON.stringify(t);
+    } catch(e) { window.__pmRes = '""'; }
+  })();
+})()
+"""
                 wv.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, u: String?) {
-                        wv.evaluateJavascript(
-                            "JSON.stringify({t:document.body?document.body.innerText:'',h:document.documentElement.outerHTML})"
-                        ) { raw ->
-                            var result: String? = null
-                            try {
-                                val o = JSONObject("{\"d\":$raw}").getJSONObject("d")
-                                val pre = Regex("""<pre[^>]*>([\s\S]*?)</pre>""", RegexOption.IGNORE_CASE)
-                                    .find(o.optString("h"))?.groupValues?.get(1)
-                                val candidates = listOf(o.optString("t"), pre ?: "")
-                                result = candidates.map {
-                                    it.replace("&quot;", "\"").replace("&amp;", "&")
-                                        .replace("&lt;", "<").replace("&gt;", ">")
-                                        .replace("\\\"", "\"").replace("\\/", "/").trim()
-                                }.firstOrNull { it.startsWith("{") || it.startsWith("[") }
-                            } catch (_: Exception) {
-                            }
-                            if (!state.isCompleted) state.complete(result)
-                        }
+                        wv.evaluateJavascript(fetchJs, null)
                     }
                 }
                 wv.loadUrl(url, headers)
-                withTimeoutOrNull(waitMs) { state.await() }
+                repeat((waitMs / 300L).toInt().coerceAtLeast(1)) {
+                    wv.evaluateJavascript("window.__pmRes || null") { raw ->
+                        if (raw != null && raw != "null") {
+                            val text = try {
+                                JSONObject("{\"d\":$raw}").getString("d")
+                            } catch (_: Exception) {
+                                ""
+                            }
+                            if (text.startsWith("{") || text.startsWith("[")) {
+                                if (!state.isCompleted) state.complete(text)
+                            }
+                        }
+                    }
+                    withTimeoutOrNull(300L) { state.await() }?.let { return@withContext it }
+                }
+                null
             } catch (t: Throwable) {
                 null
             } finally {

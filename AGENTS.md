@@ -6210,3 +6210,16 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: `Logs: usando JSON del WebView para <url> (N chars)` sin el error de Jackson, home con datos y géneros cargando; en episodios `loadLinks usando JSON del WebView`. Si el WebView oculto no trae JSON para algún endpoint, queda el log de bloqueo de ese endpoint.
+
+## AnimeonsenProvider v15 — fetch JS dentro del WebView (20 Dic 2026)
+
+**Log del usuario (v14)**: `usando JSON del WebView ... (5678 chars)` pero Jackson da `Unexpected character ('R' (code 82)): was expecting comma...` en `content[10]`: el texto sacado del DOM (`innerText`/`<pre>`) estaba corrupto. Los géneros siguen 403 con la cookie cacheada.
+
+**Fix v15**:
+1. `CfBypass.fetchJson()` ya no lee `innerText` ni `<pre>`: carga la URL en un WebView oculto y ejecuta **`fetch(location.href, {headers:{'Authorization':'Bearer …'}})` desde el propio contexto del sitio**, guarda `window.__pmRes = JSON.stringify(texto)` y lo sondea cada 300 ms. `evaluateJavascript` devuelve la cadena ya codificada, sin escapes raros.
+2. `apiText` y `loadLinks` prefieren ese JSON crudo sobre el texto renderizado del diálogo (el renderizado queda solo como respaldo).
+3. Huella `BUILD v15 cargado - fetch JS en WebView, sin texto del DOM`. Versión **15** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: `Logs: usando JSON del WebView para <url> (N chars)` yJackson parsea sin error; los géneros cargan con su propio fetch. Si el `fetch` JS falla (CORS/challenge), `window.__pmRes` queda `""` y se usa el texto renderizado como respaldo.

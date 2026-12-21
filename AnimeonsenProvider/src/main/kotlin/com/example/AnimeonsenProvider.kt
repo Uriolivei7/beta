@@ -87,9 +87,9 @@ class AnimeonsenProvider : MainAPI() {
                 // Cloudflare desafía solo a OkHttp: el WebView ya trae el JSON del endpoint.
                 val rendered = jsonFromRendered(CfBypass.takeRenderedHtml())
                     ?: CfBypass.takeRenderedText()?.trim()?.takeIf { it.startsWith("{") || it.startsWith("[") }
-                val json = if (!rendered.isNullOrBlank()) rendered
-                           else if (ctx != null) CfBypass.fetchJson(url, ctx, headers + authHeaders)
-                           else null
+                val json = if (ctx != null)
+                    (CfBypass.fetchJson(url, ctx, headers + authHeaders) ?: rendered)
+                           else rendered
                 if (!json.isNullOrBlank()) {
                     Log.d(TAG, "Logs: usando JSON del WebView para $url (${json.length} chars)")
                     body = json
@@ -398,11 +398,10 @@ class AnimeonsenProvider : MainAPI() {
                 if (isBlocked(code, body)) {
                     val rendered = jsonFromRendered(CfBypass.takeRenderedHtml())
                         ?: CfBypass.takeRenderedText()?.trim()?.takeIf { it.startsWith("{") || it.startsWith("[") }
-                    val json = if (!rendered.isNullOrBlank()) rendered
-                               else if (ctx != null) CfBypass.fetchJson(
-                                   "$apiUrl/content/$cleanPath", ctx,
-                                   mapOf("Authorization" to "Bearer $token", "Referer" to "https://www.animeonsen.xyz/")
-                               ) else null
+                    val json = if (ctx != null) (CfBypass.fetchJson(
+                        "$apiUrl/content/$cleanPath", ctx,
+                        mapOf("Authorization" to "Bearer $token", "Referer" to "https://www.animeonsen.xyz/")
+                    ) ?: rendered) else rendered
                     if (!json.isNullOrBlank()) {
                         Log.d(TAG, "Logs: loadLinks usando JSON del WebView (${json.length} chars)")
                         body = json
