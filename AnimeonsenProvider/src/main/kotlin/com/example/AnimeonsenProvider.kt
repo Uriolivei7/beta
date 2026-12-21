@@ -36,6 +36,7 @@ class AnimeonsenProvider : MainAPI() {
         return (m?.groupValues?.get(1) ?: html)
             .replace("&quot;", "\"").replace("&amp;", "&")
             .replace("&lt;", "<").replace("&gt;", ">").replace("&#39;", "'")
+            .replace("\\\"", "\"").replace("\\/", "/")
             .trim().takeIf { it.startsWith("{") || it.startsWith("[") }
     }
 
@@ -86,9 +87,12 @@ class AnimeonsenProvider : MainAPI() {
                 // Cloudflare desafía solo a OkHttp: el WebView ya trae el JSON del endpoint.
                 val rendered = jsonFromRendered(CfBypass.takeRenderedHtml())
                     ?: CfBypass.takeRenderedText()?.trim()?.takeIf { it.startsWith("{") || it.startsWith("[") }
-                if (!rendered.isNullOrBlank()) {
-                    Log.d(TAG, "Logs: usando JSON renderizado por WebView (${rendered.length} chars)")
-                    body = rendered
+                val json = if (!rendered.isNullOrBlank()) rendered
+                           else if (ctx != null) CfBypass.fetchJson(url, ctx, headers + authHeaders)
+                           else null
+                if (!json.isNullOrBlank()) {
+                    Log.d(TAG, "Logs: usando JSON del WebView para $url (${json.length} chars)")
+                    body = json
                     code = 200
                 }
             }
@@ -394,9 +398,14 @@ class AnimeonsenProvider : MainAPI() {
                 if (isBlocked(code, body)) {
                     val rendered = jsonFromRendered(CfBypass.takeRenderedHtml())
                         ?: CfBypass.takeRenderedText()?.trim()?.takeIf { it.startsWith("{") || it.startsWith("[") }
-                    if (!rendered.isNullOrBlank()) {
-                        Log.d(TAG, "Logs: loadLinks usando JSON renderizado por WebView (${rendered.length} chars)")
-                        body = rendered
+                    val json = if (!rendered.isNullOrBlank()) rendered
+                               else if (ctx != null) CfBypass.fetchJson(
+                                   "$apiUrl/content/$cleanPath", ctx,
+                                   mapOf("Authorization" to "Bearer $token", "Referer" to "https://www.animeonsen.xyz/")
+                               ) else null
+                    if (!json.isNullOrBlank()) {
+                        Log.d(TAG, "Logs: loadLinks usando JSON del WebView (${json.length} chars)")
+                        body = json
                         code = 200
                     }
                 }

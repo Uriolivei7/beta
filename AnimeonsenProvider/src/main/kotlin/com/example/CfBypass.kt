@@ -84,6 +84,49 @@ object CfBypass {
     private fun cleanUa(wv: WebView): String = wv.settings.userAgentString.orEmpty()
         .ifBlank { "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" }
 
+    /** Trae el JSON de un endpoint con WebView oculto, sin diálogo ni cookie. */
+    suspend fun fetchJson(url: String, appCtx: Context, headers: Map<String, String>, waitMs: Long = 20000L): String? =
+        withContext(Dispatchers.Main) {
+            var wv: WebView? = null
+            try {
+                val state = CompletableDeferred<String?>()
+                wv = WebView(appCtx)
+                wv.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    cacheMode = WebSettings.LOAD_NO_CACHE
+                }
+                wv.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, u: String?) {
+                        wv.evaluateJavascript(
+                            "JSON.stringify({t:document.body?document.body.innerText:'',h:document.documentElement.outerHTML})"
+                        ) { raw ->
+                            var result: String? = null
+                            try {
+                                val o = JSONObject("{\"d\":$raw}").getJSONObject("d")
+                                val pre = Regex("""<pre[^>]*>([\s\S]*?)</pre>""", RegexOption.IGNORE_CASE)
+                                    .find(o.optString("h"))?.groupValues?.get(1)
+                                val candidates = listOf(o.optString("t"), pre ?: "")
+                                result = candidates.map {
+                                    it.replace("&quot;", "\"").replace("&amp;", "&")
+                                        .replace("&lt;", "<").replace("&gt;", ">")
+                                        .replace("\\\"", "\"").replace("\\/", "/").trim()
+                                }.firstOrNull { it.startsWith("{") || it.startsWith("[") }
+                            } catch (_: Exception) {
+                            }
+                            if (!state.isCompleted) state.complete(result)
+                        }
+                    }
+                }
+                wv.loadUrl(url, headers)
+                withTimeoutOrNull(waitMs) { state.await() }
+            } catch (t: Throwable) {
+                null
+            } finally {
+                try { wv?.destroy() } catch (_: Exception) {}
+            }
+        }
+
     private suspend fun solveWithDialog(activity: Activity, pageUrl: String, waitMs: Long, extraHeaders: Map<String, String> = emptyMap(), validate: (suspend (String) -> Boolean)? = null): String? =
         withContext(Dispatchers.Main) {
             var dialog: Dialog? = null

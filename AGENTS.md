@@ -6196,3 +6196,17 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: aparece **un** diálogo, luego `Logs: usando JSON renderizado por WebView (N chars)` y la lista carga; en episodios, `loadLinks usando JSON renderizado por WebView`. Si alguna llamada no tiene `<pre>` en el HTML renderizado, queda el log de bloqueo para ese endpoint.
+
+## AnimeonsenProvider v14 — JSON desescapado + WebView oculto (20 Dic 2026)
+
+**Log del usuario (v13)**: `usando JSON renderizado por WebView (6170 chars)` aparece, pero Jackson falla con `Unexpected character ('\' (code 92)): was expecting double-quote to start field name` — el JSON del `<pre>` venía con `\"` escapado (`{\"cursor\":...`). Además las cookies cacheadas (92 chars) no sirven para los géneros: todos dan 403 y solo el principal tuvo diálogo.
+
+**Fix v14**:
+1. `jsonFromRendered()` desescapa también `\"` → `"` y `\/` → `/` además de las entidades HTML.
+2. `CfBypass.fetchJson(url, ctx, headers)`: WebView **oculto** (sin diálogo) que carga el endpoint con el token, extrae `innerText`/`<pre>`, desescapa y devuelve el JSON; timeout 20 s.
+3. `apiText` y `loadLinks`: si el reintento con cookies sigue 403, usan el JSON del diálogo o, si no hay, `fetchJson` del endpoint concreto. Así cada sección/llamada obtiene su propio JSON sin abrir un diálogo visible.
+4. Huella `BUILD v14 cargado - JSON desescapado + WebView oculto por endpoint`. Versión **14** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: `Logs: usando JSON del WebView para <url> (N chars)` sin el error de Jackson, home con datos y géneros cargando; en episodios `loadLinks usando JSON del WebView`. Si el WebView oculto no trae JSON para algún endpoint, queda el log de bloqueo de ese endpoint.
