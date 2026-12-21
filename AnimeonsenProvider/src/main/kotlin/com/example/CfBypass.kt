@@ -97,7 +97,10 @@ object CfBypass {
                 }
                 val ua = wv.settings.userAgentString.orEmpty()
                 val holder = FrameLayout(activity).apply {
-                    layoutParams = ViewGroup.LayoutParams(900, 1100)
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
                     addView(wv, ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -106,8 +109,13 @@ object CfBypass {
                 dialog = Dialog(activity, android.R.style.Theme_DeviceDefault_Dialog).apply {
                     setContentView(holder)
                     setTitle("Verificación de Cloudflare")
+                    setCancelable(false)
                     setOnDismissListener { Log.d(TAG, "CF dialog cerrado") }
                 }
+                dialog.window?.setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
                 var htmlReady = false
                 var challengeSeen = false
                 wv.webViewClient = object : WebViewClient() {
@@ -126,7 +134,9 @@ object CfBypass {
                                 html.contains("challenge-platform") || html.contains("cf_chl") ||
                                 html.contains("Attention Required")
                             Log.d(TAG, "dialog html len=${html.length} challenge=$challenge")
-                            if (html.isNotBlank() && !challenge) htmlReady = true
+                            if (html.isNotBlank() && !challenge &&
+                                (html.contains("<html", true) || html.contains("<!doctype", true))
+                            ) htmlReady = true
                             if (challenge) challengeSeen = true
                         }
                     }

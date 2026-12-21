@@ -6122,3 +6122,19 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 2. Espera entre intentos 30 s → 60 s para dejar pasar posibles cooldowns de 429.
 
 **Estado**: cambio solo en el workflow; **no compilado ni pusheado** (regla del repo). El usuario debe hacer push y re-ejecutar el workflow; esperado: `BUILD_OK=1`, los ~88 `.cs3` se regeneran en `builds` y el run queda verde. Si vuelve a aparecer 429 con la caché activa, subir el backoff o cambiar el orden de repositorios, pero no hace falta tocar providers.
+
+## AnimeonsenProvider v9 — diálogo apunta al host de la API (20 Dic 2026)
+
+**Log del usuario (v8)**: el diálogo carga `www.animeonsen.xyz`, `dialog html len=54428 challenge=false`, `CF dialog: HTML renderizado listo, reutilizando sin clearance`… y acto seguido `API bloqueada HTTP=403 challenge=true url=https://api.animeonsen.xyz/...`; se repite para cada género. El usuario además ve solo una parte del diálogo (título "Verificación de Cloudflare").
+
+**Causa**: el challenge está en **`api.animeonsen.xyz`**, no en `www`. Al resolver `www` no se emite `cf_clearance` para el host de la API, así que el reintento no tenía cookie válida. Además el "HTML renderizado" era la propia web sin challenge, inútil para el endpoint JSON.
+
+**Fix v9**:
+1. `CfBypass.solve(...)` recibe `"$apiUrl/content/index?start=0&limit=1"` (host `api.animeonsen.xyz`) en `apiText` y en `loadLinks`.
+2. Diálogo a pantalla completa (`window.setLayout(MATCH_PARENT, MATCH_PARENT)`, holder `MATCH_PARENT`, `setCancelable(false)`).
+3. `htmlReady` solo se activa si el body es HTML real (`<html`/`<!doctype`), no con JSON: así el bucle sigue esperando `cf_clearance` en vez de "reutilizar" un JSON como si fuera la página resuelta.
+4. Huella `BUILD v9 cargado - CF dialog en API host + pantalla completa`. Versión **9** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: el diálogo ocupa la pantalla, carga `api.animeonsen.xyz/...`, muestra el challenge (o lo resuelve), aparece `cf_clearance obtenida en dialog` y luego `Logs: reintentando API con cf_clearance...` con la lista cargando. Si el challenge no aparece en ese host, el log dirá `CF dialog timeout sin cf_clearance ni HTML`.

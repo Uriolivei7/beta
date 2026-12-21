@@ -51,7 +51,7 @@ class AnimeonsenProvider : MainAPI() {
             // El WebView oculto (CloudflareKiller) se cuelga; el diálogo visible sí resuelve.
             val ctx = pluginContext
             val clearance = if (ctx != null && !CfBypass.wasChallengeUnresolved())
-                CfBypass.solve("$mainUrl/", ctx) else null
+                CfBypass.solve("$apiUrl/content/index?start=0&limit=1", ctx) else null
             if (!clearance.isNullOrBlank()) {
                 Log.d(TAG, "Logs: reintentando API con cf_clearance (${clearance.length} chars)")
                 try {
@@ -342,7 +342,7 @@ class AnimeonsenProvider : MainAPI() {
             var (code, body) = first
             if (isBlocked(code, body)) {
                 val ctx = pluginContext
-                val clearance = if (ctx != null) CfBypass.solve("$mainUrl/", ctx) else null
+                val clearance = if (ctx != null) CfBypass.solve("$apiUrl/content/index?start=0&limit=1", ctx) else null
                 if (!clearance.isNullOrBlank()) {
                     Log.d(TAG, "Logs: loadLinks reintentando con cf_clearance")
                     val retry = fetch(request.newBuilder().header("Cookie", clearance).build())
