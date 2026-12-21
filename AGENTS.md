@@ -6352,3 +6352,23 @@ El servidor **duplica el escape**: envía `\\"` (dos barras + comilla) donde un 
 **Verificado**: Kotlin aislado (jvm-target 11) **0 errores** en los 4 módulos. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir el home. Esperado: `fetchHtml OK len=45000+` o `HTML del dialog CF len=45596`, filas con tarjetas, y que desaparezca `WebView devolvió vacío`. Si el HTML resulta ser challenge auténtico, aparecerá `CF challenge no resuelto` y no habrá fix desde el plugin.
+
+## NinjaProvider v13 — importar cf_clearance desde Ajustes (21 Dic 2026)
+
+**Log del usuario (v12, 12:50)**: `BUILD v12 cargado`, pero el WebView sigue trayendo challenge (`dialog html len=45638 challenge=true`, `probe="none"`), `fetchHtml sin HTML válido tras 30000ms`, `WebView devolvió vacío` y finalmente `TimeoutCancellationException: 120000 ms`. El detector corregido estaba bien: la página de 45 KB sí es un challenge real (el título y el cuadro están presentes; `probe="none"` solo significa que el texto no coincide con la lista en inglés del PROBE_JS).
+
+**Verificado desde PC**: `/wp-json/`, `/wp-json/wp/v2/posts`, `/wp-json/wp/v2/search`, `/wp-admin/admin-ajax.php`, `/feed/` y el dominio sin `www` devuelven **403 challenge** con cualquier UA. No hay API alternativa ni ruta sin proteger.
+
+**Conclusión**: el WebView embebido (Android/WSA) es desafiado y no resuelve el challenge automático; el truco de AnimeOnsen (WebView trae JSON sin challenge) no aplica porque aquí el challenge está en el HTML. La única vía fiable es importar la cookie del navegador real del usuario.
+
+**Fix v13**:
+1. `NinjaCfSettings.kt` (nuevo): diálogo con dos campos (`cf_clearance`, `User-Agent`) y botones Guardar/Borrar. Usa `android.app.Activity` + `AlertDialog` del SDK (sin appcompat, para no añadir dependencias; compilación aislada confirmada).
+2. `NinjaPlugin.kt`: `openSettings` abre ese diálogo; guarda en `SharedPreferences("AnimeNINJA")`, expuestos como `NinjaProvider.cfPrefs`.
+3. `getDoc()`: antes de cualquier petición normal, si hay cookie importada hace `app.get` con `Cookie: cf_clearance=...` y el UA pegado (Cloudflare liga la cookie al UA **y a la IP**); si da 200 y no challenge, devuelve el documento. Si no sirve, sigue con el flujo anterior (caché WebView, solve, renderViaWebView) como respaldo. Logs solo con longitud, nunca el valor de la cookie.
+4. Huella `BUILD v13 cargado - cf_clearance importable desde ajustes`. Versión **13** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Verificado**: Kotlin aislado (jvm-target 11) **0 errores** en los 4 módulos. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar. En el navegador donde veranime.ninja abre, sacar de DevTools → Network → Headers el valor de `cf_clearance` y el `User-Agent` de cualquier request al sitio; pegarlos en Ajustes del plugin. La cookie caduca: habrá que repetirlo cuando deje de funcionar. Debe venir de la **misma IP** que el dispositivo (misma WiFi) y con el UA exacto, o Cloudflare la rechazará. Esperado en logcat: `cf_clearance importada OK len=...`.
+
+**SEGURIDAD**: cf_clearance es un secreto de sesión. No pegar su valor en logs ni en el chat; el diálogo lo guarda solo en SharedPreferences del dispositivo.
