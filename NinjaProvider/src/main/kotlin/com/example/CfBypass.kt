@@ -101,12 +101,14 @@ object CfBypass {
         url: String,
         appCtx: Context,
         headers: Map<String, String>,
-        waitMs: Long = 30000L
+        waitMs: Long = 10000L
     ): String? {
         htmlCache[url]?.let { return it }
+        if (challengeUnresolved) return null
         htmlMutex.lock()
         try {
             htmlCache[url]?.let { return it }
+            if (challengeUnresolved) return null
             return withContext(Dispatchers.Main) {
                 var wv: WebView? = null
                 try {
@@ -130,7 +132,11 @@ object CfBypass {
                                 } catch (_: Exception) {
                                     ""
                                 }
-                                if (html.length > 500 && !isChallengeHtml(html) && !state.isCompleted) state.complete(html)
+                                if (isChallengeHtml(html)) {
+                                    challengeUnresolved = true
+                                    Log.w(TAG, "fetchHtml: challenge real detectado, abortando")
+                                    if (!state.isCompleted) state.complete(null)
+                                } else if (html.length > 500 && !state.isCompleted) state.complete(html)
                             }
                         }
                     }
@@ -233,7 +239,11 @@ object CfBypass {
                             val challenge = isChallengeHtml(html)
                             Log.d(TAG, "dialog html len=${html.length} challenge=$challenge")
                             if (html.isNotBlank() && !challenge) htmlReady = true
-                            if (challenge) challengeSeen = true
+                            if (challenge) {
+                                challengeSeen = true
+                                challengeUnresolved = true
+                                Log.w(TAG, "CF dialog: challenge real, abortando sin esperar")
+                            }
                         }
                     }
                 }

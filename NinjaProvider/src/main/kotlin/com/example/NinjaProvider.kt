@@ -39,7 +39,6 @@ private const val TAG = "AnimeNINJA"
 class NinjaProvider : MainAPI() {
     companion object {
         var pluginContext: Context? = null
-        var cfPrefs: android.content.SharedPreferences? = null
         const val SW_READY_JS = "h.includes('.m3u8')||h.includes('jwplayer')"
         const val SW_DUMP_JS = "(function(){try{NativeBridge.onHtml(document.documentElement.outerHTML);}catch(e){NativeBridge.onHtml('ERR:'+e);}})()"
     }
@@ -137,20 +136,6 @@ class NinjaProvider : MainAPI() {
         return title && (box || html.length < 15000)
     }
 
-    /** cf_clearance importada desde Ajustes (Cloudflare la liga al UA del navegador). */
-    private fun importedCfHeaders(referer: String?): Map<String, String> {
-        val p = cfPrefs ?: return emptyMap()
-        val cookie = p.getString("cf_clearance", "").orEmpty().trim()
-        if (cookie.isBlank()) return emptyMap()
-        val ua = p.getString("cf_ua", "").orEmpty().trim()
-        val h = mutableMapOf<String, String>()
-        h["Cookie"] = if (cookie.startsWith("cf_clearance=")) cookie else "cf_clearance=$cookie"
-        if (ua.isNotBlank()) h["User-Agent"] = ua
-        if (!referer.isNullOrBlank()) h["Referer"] = referer
-        h["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-        return h
-    }
-
     private suspend fun getDoc(
         url: String,
         timeout: Long,
@@ -160,21 +145,6 @@ class NinjaProvider : MainAPI() {
         CfBypass.cachedHtml(url)?.let { cached ->
             Log.d(TAG, "[$logTag] HTML caché CF len=${cached.length}")
             return Jsoup.parse(cached, url)
-        }
-        val imported = importedCfHeaders(referer)
-        if (imported.isNotEmpty()) {
-            val got = try {
-                app.get(url, headers = imported, timeout = timeout)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Log.w(TAG, "[$logTag] cf_clearance importada falló: ${e.message}")
-                null
-            }
-            if (got != null && got.code in 200..299 && got.text != null && !isCfChallenge(got.text)) {
-                Log.d(TAG, "[$logTag] cf_clearance importada OK len=${got.text.length}")
-                return got.document
-            }
-            Log.w(TAG, "[$logTag] cf_clearance importada no sirvió (HTTP ${got?.code})")
         }
         val resp = try {
             val headers = if (referer.isNullOrBlank()) browserHeaders
@@ -207,6 +177,10 @@ class NinjaProvider : MainAPI() {
             if (!fetched.isNullOrBlank() && !isCfChallenge(fetched)) {
                 Log.d(TAG, "[$logTag] fetchHtml CF OK len=${fetched.length}")
                 return Jsoup.parse(fetched, url)
+            }
+            if (CfBypass.wasChallengeUnresolved()) {
+                Log.w(TAG, "[$logTag] CF challenge no resuelto en este dispositivo/red, sin enlaces")
+                return null
             }
             val cookies = try {
                 CfBypass.solve(url, ctx)

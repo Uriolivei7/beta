@@ -6372,3 +6372,20 @@ El servidor **duplica el escape**: envía `\\"` (dos barras + comilla) donde un 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar. En el navegador donde veranime.ninja abre, sacar de DevTools → Network → Headers el valor de `cf_clearance` y el `User-Agent` de cualquier request al sitio; pegarlos en Ajustes del plugin. La cookie caduca: habrá que repetirlo cuando deje de funcionar. Debe venir de la **misma IP** que el dispositivo (misma WiFi) y con el UA exacto, o Cloudflare la rechazará. Esperado en logcat: `cf_clearance importada OK len=...`.
 
 **SEGURIDAD**: cf_clearance es un secreto de sesión. No pegar su valor en logs ni en el chat; el diálogo lo guarda solo en SharedPreferences del dispositivo.
+
+## NinjaProvider v14 — retirar cookies manuales y abortar rápido (21 Dic 2026)
+
+**Decisión del usuario**: copiar/pegar `cf_clearance` en Ajustes no es viable (caduca, depende de IP+UA y es un secreto de sesión). Se retira ese mecanismo.
+
+**Veredicto técnico**: no existe fix automático desde el plugin mientras veranime.ninja sirva challenge. Medido: HTML, `/wp-json/`, `/posts`, `/search`, `admin-ajax`, `/feed/` y el dominio sin `www` dan 403 con cualquier UA; el WebView embebido recibe el challenge (45 KB) y no lo resuelve. El truco de AnimeOnsen no aplica porque allí el WebView traía JSON sin ser desafiado. Las únicas vías reales son esperar a que el sitio retire Cloudflare (como hizo Anizone) o usar otro dispositivo/red/VPN donde el WebView pase; no se falsifica ni se importa lacookie.
+
+**Cambios v14**:
+1. Eliminado `NinjaCfSettings.kt`, `openSettings`, `cfPrefs`, `importedCfHeaders()` y su bloque en `getDoc()`. No se guarda ningún secreto.
+2. Restaurado el aborto rápido: `fetchHtml` y el diálogo marcan `challengeUnresolved` en cuanto detectan un challenge real (con el detector corregido de v12, que no confunde el script `challenge-platform`); `getDoc` devuelve `null` enseguida, sin abrir más WebViews ni caer en el kill de 120 s.
+3. `fetchHtml` timeout 30 s → 10 s, y no se reintenta si ya se marcó `challengeUnresolved`.
+4. Se conservan el UA nativo y el loader del diálogo (inofensivos; si el sitio quita CF, `app.get` da 200 y nada de esto se ejecuta).
+5. Huella `BUILD v14 cargado - CF aborta rapido, sin cookies manuales`. Versión **14** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Verificado**: Kotlin aislado (jvm-target 11) **0 errores** en los 4 módulos. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
+
+**Pendiente**: cuando el sitio retire el challenge, el plugin volverá a funcionar sin cambios (home/search/load/loadLinks). Mientras tanto, usar otros providers del repo para el mismo contenido (Tioanime, Jkanime, Animeav1, Monoschinos, Animeflvnet). Log esperado en estado bloqueado: `CF challenge no resuelto en este dispositivo/red, sin enlaces` en ~2-4 s, sin `Timed out waiting for 120000 ms`.
