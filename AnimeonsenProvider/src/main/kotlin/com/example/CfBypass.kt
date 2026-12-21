@@ -28,6 +28,8 @@ object CfBypass {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36"
 
     private val bypassMutex = Mutex()
+    private val jsonMutex = Mutex()
+    private val jsonCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var cachedClearance: Pair<String, Long>? = null
     private var cachedHost: String = ""
     private const val CACHE_TTL = 20 * 60 * 1000L
@@ -85,8 +87,12 @@ object CfBypass {
         .ifBlank { "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" }
 
     /** Trae el JSON de un endpoint con WebView oculto, sin diálogo ni cookie. */
-    suspend fun fetchJson(url: String, appCtx: Context, headers: Map<String, String>, waitMs: Long = 20000L): String? =
-        withContext(Dispatchers.Main) {
+    suspend fun fetchJson(url: String, appCtx: Context, headers: Map<String, String>, waitMs: Long = 20000L): String? {
+        jsonCache[url]?.let { return it }
+        jsonMutex.lock()
+        try {
+            jsonCache[url]?.let { return it }
+            val result: String? = withContext(Dispatchers.Main) {
             var wv: WebView? = null
             try {
                 val state = CompletableDeferred<String?>()
@@ -136,7 +142,13 @@ object CfBypass {
             } finally {
                 try { wv?.destroy() } catch (_: Exception) {}
             }
+            }
+            if (!result.isNullOrBlank()) jsonCache[url] = result
+            return result
+        } finally {
+            jsonMutex.unlock()
         }
+    }
 
     private suspend fun solveWithDialog(activity: Activity, pageUrl: String, waitMs: Long, extraHeaders: Map<String, String> = emptyMap(), validate: (suspend (String) -> Boolean)? = null): String? =
         withContext(Dispatchers.Main) {

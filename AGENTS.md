@@ -6223,3 +6223,18 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: `Logs: usando JSON del WebView para <url> (N chars)` yJackson parsea sin error; los géneros cargan con su propio fetch. Si el `fetch` JS falla (CORS/challenge), `window.__pmRes` queda `""` y se usa el texto renderizado como respaldo.
+
+## AnimeonsenProvider v16 — fetch serializado + volcado del JSON corrupto (21 Dic 2026)
+
+**Log del usuario (v15, probado 2 veces: 09:48 y 09:50)**: resultado idéntico. `BUILD v15 cargado` (build correcto), diálogo CF `dialog html len=6329 challenge=false`, `reintentando API con cf_clearance (92 chars)`, y 28 s después `usando JSON del WebView ... (5678 chars)`, con el MISMO error que v14: `Unexpected character ('R' (code 82)): was expecting comma to separate Object entries`, `column: 2124`, `AnimeListResponse["content"]->ArrayList[10]`. Los 6 géneros terminan `API bloqueada HTTP=403 challenge=true` y luego `StandaloneCoroutine was cancelled`.
+
+**Deducción**: v14 sacaba el JSON del DOM (`innerText`/`<pre>`) y v16 del `fetch()` JS, y ambos fallan en el mismo byte de la misma respuesta de 5678 chars → el JSON corrupto lo entrega el servidor, no el mecanismo de lectura del WebView. El carácter `R` donde se esperaba una `,` sugiere un valor con comilla doble sin escapar (p. ej. un título `..."R...`).
+
+**Cambios v16 ( diagnóstico + estabilidad )**:
+1. `CfBypass.fetchJson()` ahora tiene `jsonMutex` (una sola WebView oculta viva) y `jsonCache` por URL. Antes el principal y los 6 géneros lanzaban 7 WebViews en paralelo, se pisaban y colgaban hasta el kill de 120 s. Se usa `lock()/unlock()` con `try/finally` (regla v6 de Ninja: `Mutex.withLock` con retornos condicionales rompe la inferencia de tipos).
+2. `apiText` y `loadLinks` loguean `JSON[2000..2300]` del cuerpo devuelto por el WebView, que cubre exactamente la columna 2124 del error. Es el dato que falta para arreglar el parseo sin volver a adivinar.
+3. Huella `BUILD v16 cargado - fetch serializado + volcado JSON[2000..2300]`. Versión **16** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Verificado**: desde PC con Edge CDP el endpoint `api.animeonsen.xyz/v4/content/index` sigue dando 403 `Un momento…` (len 7246), así que el JSON real solo se puede volcar desde el dispositivo. Kotlin aislado (jvm-target 11): 0 errores. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir el home **una sola vez**. Con `adb logcat -s AnimeOnsen:V` buscar `Logs: JSON[2000..2300]=...`. Ese trozo dirá qué es la `R` y permitirá corregir el JSON en v17 (escapar la comilla sin escapar o sanear el campo). Los géneros deben dejar de colgarse por el mutex, aunque seguirán 403 hasta que el fetch serializado termine.

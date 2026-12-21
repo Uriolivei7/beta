@@ -8,7 +8,7 @@ import android.util.Log
 @CloudstreamPlugin
 class AnimeonsenPlugin: Plugin() {
     override fun load(context: Context) {
-        Log.i("AnimeOnsen", "BUILD v15 cargado - fetch JS en WebView, sin texto del DOM")
+        Log.i("AnimeOnsen", "BUILD v16 cargado - fetch serializado + volcado JSON[2000..2300]")
         AnimeonsenProvider.pluginContext = context
         registerMainAPI(AnimeonsenProvider())
     }

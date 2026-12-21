@@ -92,6 +92,9 @@ class AnimeonsenProvider : MainAPI() {
                            else rendered
                 if (!json.isNullOrBlank()) {
                     Log.d(TAG, "Logs: usando JSON del WebView para $url (${json.length} chars)")
+                    if (json.length > 2000) {
+                        Log.d(TAG, "Logs: JSON[2000..2300]=" + json.substring(2000, minOf(2300, json.length)).replace("\n", " "))
+                    }
                     body = json
                     code = 200
                 }
@@ -404,6 +407,9 @@ class AnimeonsenProvider : MainAPI() {
                     ) ?: rendered) else rendered
                     if (!json.isNullOrBlank()) {
                         Log.d(TAG, "Logs: loadLinks usando JSON del WebView (${json.length} chars)")
+                        if (json.length > 2000) {
+                            Log.d(TAG, "Logs: loadLinks JSON[2000..2300]=" + json.substring(2000, minOf(2300, json.length)).replace("\n", " "))
+                        }
                         body = json
                         code = 200
                     }
