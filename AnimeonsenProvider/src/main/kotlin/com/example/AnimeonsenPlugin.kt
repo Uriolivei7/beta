@@ -8,7 +8,8 @@ import android.util.Log
 @CloudstreamPlugin
 class AnimeonsenPlugin: Plugin() {
     override fun load(context: Context) {
-        Log.i("AnimeOnsen", "BUILD v5 cargado - CloudflareKiller + logs de challenge")
+        Log.i("AnimeOnsen", "BUILD v6 cargado - CF dialog visible")
+        AnimeonsenProvider.pluginContext = context
         registerMainAPI(AnimeonsenProvider())
     }
 }

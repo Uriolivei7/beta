@@ -6062,3 +6062,19 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home/búsqueda. Si `CloudflareKiller` no resuelve, el log dirá `API bloqueada HTTP=403 challenge=true` en lugar del error de JSON; en ese caso hay que esperar a que el sitio retire el challenge (como pasó con Anizone) — no hay fix de parser.
+
+## AnimeonsenProvider v6 — CF dialog visible (20 Dic 2026)
+
+**Evidencia nueva del usuario**: en cs3d (Windows) al cargar el plugin/getMainPage aparece una ventana del challenge que **se resuelve sola en segundos, sin clic**. En el celular el navegador normal sí carga; en la laptop y en el cliente OkHttp/WebView oculto da 403. Conclusión: el challenge se auto-resuelve solo con un **WebView visible real**.
+
+**Fix v6 (`AnimeonsenProvider.kt` + `CfBypass.kt` + `AnimeonsenPlugin.kt`)**:
+1. Copiado `CfBypass.kt` desde NinjaProvider (retagueado a `AnimeOnsen`): abre un diálogo visible con `www.animeonsen.xyz`, espera `cf_clearance` (cache 20 min por host), soporta reintento/HTML renderizado y aborta rápido si el estado es `blocked`.
+2. `AnimeonsenProvider.pluginContext = context` en `Plugin.load()` (sin `.applicationContext`, para que haya Activity y se pueda mostrar el diálogo).
+3. `apiText()`: si la respuesta es challenge, llama `CfBypass.solve("$mainUrl/", ctx)` y reintenta con header `Cookie: <cf_clearance>`; si no hay cookie o sigue bloqueada, log `API bloqueada HTTP=403 challenge=true`.
+4. `loadLinks()`: mismo patrón sobre su petición OkHttp propia (reintento con `Cookie`).
+5. Se conserva `CloudflareKiller` como primer intento. No se tocaron stream, headers de video, subtítulos ni parseo.
+6. Huella `BUILD v6 cargado - CF dialog visible`. Versión **6** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home/búsqueda. Esperado: la primera vez aparece el diálogo CF y se cierra solo (`dialog probe=auto`, `cf_clearance obtenida en dialog`), luego `Logs: reintentando API con cf_clearance` y la lista carga; las siguientes llamadas reutilizan la cookie por 20 min. Si el diálogo no resuelve (`challenge no resuelto en WebView`), el provider aborta con el log claro y no hay más fix posible desde el plugin.

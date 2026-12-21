@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import android.util.Log
 import androidx.coordinatorlayout.R.id.async
 import androidx.core.R.id.async
@@ -18,6 +19,10 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 class AnimeonsenProvider : MainAPI() {
+    companion object {
+        var pluginContext: Context? = null
+    }
+
     override var mainUrl = "https://animeonsen.xyz"
     override var name = "AnimeOnsen"
     override val hasMainPage = true
@@ -28,14 +33,24 @@ class AnimeonsenProvider : MainAPI() {
     private val cloudflareKiller = CloudflareKiller()
 
     private suspend fun apiText(url: String, headers: Map<String, String>, timeoutSec: Long = 30L): String? {
+        fun isBlocked(code: Int, body: String): Boolean =
+            code != 200 || body.contains("Just a moment", true) ||
+                body.contains("challenge-platform", true) || body.trimStart().startsWith("<")
+
         return try {
-            val resp = app.get(url, headers = headers, timeout = timeoutSec, interceptor = cloudflareKiller)
-            val body = resp.text
-            if (resp.code != 200 ||
-                body.contains("Just a moment", true) ||
-                body.contains("challenge-platform", true) ||
-                body.trimStart().startsWith("<")
-            ) {
+            var resp = app.get(url, headers = headers, timeout = timeoutSec, interceptor = cloudflareKiller)
+            var body = resp.text
+            if (isBlocked(resp.code, body)) {
+                // El WebView oculto no pasa el challenge; el diálogo visible sí (verificado en cs3d).
+                val ctx = pluginContext
+                val clearance = if (ctx != null) CfBypass.solve("$mainUrl/", ctx) else null
+                if (!clearance.isNullOrBlank()) {
+                    Log.d(TAG, "Logs: reintentando API con cf_clearance (${clearance.length} chars)")
+                    resp = app.get(url, headers = headers + ("Cookie" to clearance), timeout = timeoutSec)
+                    body = resp.text
+                }
+            }
+            if (isBlocked(resp.code, body)) {
                 Log.w(TAG, "Logs: API bloqueada HTTP=${resp.code} challenge=${body.contains("challenge-platform", true)} url=$url")
                 null
             } else body
@@ -307,17 +322,30 @@ class AnimeonsenProvider : MainAPI() {
                 .addHeader("Accept-Language", "en-US,en;q=0.9")
                 .build()
 
-            val rawText = client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (response.code != 200 || body.contains("challenge-platform", true) ||
-                    body.trimStart().startsWith("<")
-                ) {
-                    Log.w(TAG, "Logs: loadLinks API bloqueada HTTP=${response.code} challenge=${body.contains("challenge-platform", true)}")
-                    return false
-                }
-                Log.d(TAG, "Logs: loadLinks API OK code=${response.code}")
-                body
+            fun fetch(req: Request): Pair<Int, String> = client.newCall(req).execute().use {
+                it.code to (it.body?.string().orEmpty())
             }
+            fun isBlocked(code: Int, body: String) = code != 200 ||
+                body.contains("challenge-platform", true) || body.trimStart().startsWith("<")
+
+            val first = fetch(request)
+            var (code, body) = first
+            if (isBlocked(code, body)) {
+                val ctx = pluginContext
+                val clearance = if (ctx != null) CfBypass.solve("$mainUrl/", ctx) else null
+                if (!clearance.isNullOrBlank()) {
+                    Log.d(TAG, "Logs: loadLinks reintentando con cf_clearance")
+                    val retry = fetch(request.newBuilder().header("Cookie", clearance).build())
+                    code = retry.first
+                    body = retry.second
+                }
+            }
+            if (isBlocked(code, body)) {
+                Log.w(TAG, "Logs: loadLinks API bloqueada HTTP=$code challenge=${body.contains("challenge-platform", true)}")
+                return false
+            }
+            Log.d(TAG, "Logs: loadLinks API OK code=$code")
+            val rawText = body
 
             Log.d(TAG, "Logs: Primeros chars: ${rawText.take(50)}")
 
