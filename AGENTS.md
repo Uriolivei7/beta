@@ -6255,3 +6255,19 @@ El servidor **duplica el escape**: envía `\\"` (dos barras + comilla) donde un 
 **Verificado**: Kotlin aislado (jvm-target 11) **0 errores**; sanitización validada con Node sobre el título exacto del log. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir el home. Esperado: `prefetchJson guardados=7 de 7`, `Logs Error Principal` desaparece, home con "Recién agregados" + 6 géneros, y sin `Timed out waiting for 120000 ms`. En reproducción: `loadLinks API OK` y sin el error de Jackson.
+
+## AnimeonsenProvider v18 — proxy local de posters + prefetch en load (21 Dic 2026)
+
+**Log del usuario (v17, 10:36)**: v17 confirmado (`BUILD v17 cargado`, `prefetchJson guardados=7 de 7`, `Logs: JSON[2000..2300]` con `\"Revo Barai\"` saneado, sin `Logs Error Principal` y sin timeout de 120 s). Quedaban dos síntomas:
+1. `load()` falla en `API bloqueada HTTP=403 challenge=true url=https://api.animeonsen.xyz/v4/content/<id>/extensive` (y en `/languages`, `/episodes`) — esos endpoints NO estaban en el prefetch de `getMainPage`.
+2. Sin posters: `CoilImgLoader URL: https://api.animeonsen.xyz/v4/image/210x300/<id>` (error). Medido desde PC: esa imagen da **200 image/webp** con UA `node`, `okhttp/4.12.0`, `Coil/2.6.0`, `Aniyomi/App` y UA Android, pero **403 challenge** con UA Chrome/Windows (el que manda Coil en CloudStream). `wsrv.nl` y `images.weserv.nl` descartados: responden 400 `Domain or TLD blocked by policy` para `.xyz`.
+
+**Fix v18**:
+1. `AnimeOnsenImageProxy.kt` (nuevo): `ServerSocket(0, 32, 127.0.0.1)` daemon, `poster(id)` devuelve `http://127.0.0.1:<puerto>/i/<id>`, y el handler hace el GET al CDN con `User-Agent: okhttp/4.12.0` (UA verificado que pasa) y sirve los bytes con `Content-Type` original + `Cache-Control: max-age=86400`. Fallback a la URL directa si no puede abrir el puerto. Patrón idéntico al `MegaExtractor` de Retrotve (proxy local, cleartext permitido en la app).
+2. Las 4 URLs de `v4/image/210x300/...` del provider pasan por `AnimeOnsenImageProxy.poster(id)` (cards, detalle, temporada anterior/siguiente).
+3. `load()` ahora prefetchea en un solo WebView los 3 endpoints que usa (`/content/<id>/extensive`, `/subtitles/<id>/languages`, `/content/<id>/episodes`) antes de llamar a `apiText`, y reutiliza esas mismas variables → cache hit, sin 403.
+4. Huella `BUILD v18 cargado - proxy posters + prefetch load`. Versión **18** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Verificado**: Kotlin aislado (jvm-target 11) **0 errores**; matriz de UAs y proxies medida desde PC. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home + un anime. Esperado: `ImageProxy escuchando en <puerto>`, `prefetchJson guardados=3 de 3` al abrir el detalle, `Logs: Detalles obtenidos`, episodios y posters visibles. En reproducción: `loadLinks API OK`. Si los posters siguen sin verse, revisar si CloudStream bloquea `http://127.0.0.1` (en Retrotve funciona, así que no debería).

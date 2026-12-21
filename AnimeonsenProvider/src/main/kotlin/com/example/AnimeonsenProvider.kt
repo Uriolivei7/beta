@@ -225,7 +225,7 @@ class AnimeonsenProvider : MainAPI() {
 
     private fun AnimeListItem.toSearchResponse(): SearchResponse {
         return newAnimeSearchResponse(this.getTitle(), this.content_id) {
-            this.posterUrl = "https://api.animeonsen.xyz/v4/image/210x300/${this@toSearchResponse.content_id}"
+            this.posterUrl = AnimeOnsenImageProxy.poster(this@toSearchResponse.content_id)
         }
     }
 
@@ -259,8 +259,15 @@ class AnimeonsenProvider : MainAPI() {
             "Referer" to "https://www.animeonsen.xyz/"
         )
 
+        val detailUrl = "$apiUrl/content/$contentId/extensive"
+        val subsUrl = "$apiUrl/subtitles/$contentId/languages"
+        val epsUrl = "$apiUrl/content/$contentId/episodes"
+        pluginContext?.let { ctx ->
+            CfBypass.prefetchJson(listOf(detailUrl, subsUrl, epsUrl), ctx, requestHeaders)
+        }
+
         val details = try {
-            val res = apiText("$apiUrl/content/$contentId/extensive", requestHeaders)
+            val res = apiText(detailUrl, requestHeaders)
                 ?: throw Exception("API bloqueada por Cloudflare")
             Log.d(TAG, "Logs: Detalles obtenidos")
             AppUtils.parseJson<AnimeDetailsDto>(res)
@@ -270,12 +277,12 @@ class AnimeonsenProvider : MainAPI() {
         }
 
         val displayTitle = details.getTitle()
-        val posterImg = "https://api.animeonsen.xyz/v4/image/210x300/$contentId"
+        val posterImg = AnimeOnsenImageProxy.poster(contentId)
 
         var plotText = details.mal_data?.synopsis ?: ""
         try {
             val subResp = apiText(
-                "$apiUrl/subtitles/$contentId/languages",
+                subsUrl,
                 mapOf(
                     "Authorization" to "Bearer $token",
                     "Accept" to "application/json, text/plain, */*",
@@ -297,7 +304,7 @@ class AnimeonsenProvider : MainAPI() {
 
         val episodesList = try {
             Log.d(TAG, "Logs: Pidiendo episodios para $contentId")
-            val epResponse = apiText("$apiUrl/content/$contentId/episodes", requestHeaders, 25L)
+            val epResponse = apiText(epsUrl, requestHeaders, 25L)
                 ?: throw Exception("API bloqueada por Cloudflare")
             val epMap = AppUtils.parseJson<Map<String, EpisodeDto>>(epResponse)
 
@@ -324,13 +331,13 @@ class AnimeonsenProvider : MainAPI() {
 
             details.previous_season?.takeIf { it.isNotBlank() && it != "null" }?.let { prevId ->
                 seasons.add(newAnimeSearchResponse("⏪ Temporada Anterior", prevId, TvType.Anime) {
-                    this.posterUrl = "https://api.animeonsen.xyz/v4/image/210x300/$prevId"
+                    this.posterUrl = AnimeOnsenImageProxy.poster(prevId)
                 })
             }
 
             details.next_season?.takeIf { it.isNotBlank() && it != "null" }?.let { nextId ->
                 seasons.add(newAnimeSearchResponse("⏩ Siguiente Temporada", nextId, TvType.Anime) {
-                    this.posterUrl = "https://api.animeonsen.xyz/v4/image/210x300/$nextId"
+                    this.posterUrl = AnimeOnsenImageProxy.poster(nextId)
                 })
             }
             this.recommendations = seasons
