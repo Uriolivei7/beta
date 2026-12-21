@@ -51,8 +51,16 @@ class AnimeonsenProvider : MainAPI() {
             // El WebView oculto (CloudflareKiller) se cuelga; el diálogo visible sí resuelve.
             val ctx = pluginContext
             val authHeaders = getAuthToken()?.let { mapOf("Authorization" to "Bearer $it") } ?: emptyMap()
+            val validate: suspend (String) -> Boolean = { c ->
+                try {
+                    val r = app.get(url, headers = headers + ("Cookie" to c), timeout = timeoutSec)
+                    r.code == 200 && r.text.trimStart().startsWith("{")
+                } catch (e: Exception) {
+                    false
+                }
+            }
             val clearance = if (ctx != null && !CfBypass.wasChallengeUnresolved())
-                CfBypass.solve("$apiUrl/content/index?start=0&limit=1", ctx, extraHeaders = authHeaders) else null
+                CfBypass.solve("$apiUrl/content/index?start=0&limit=1", ctx, extraHeaders = authHeaders, validate = validate) else null
             if (!clearance.isNullOrBlank()) {
                 Log.d(TAG, "Logs: reintentando API con cf_clearance (${clearance.length} chars)")
                 try {
@@ -343,7 +351,21 @@ class AnimeonsenProvider : MainAPI() {
             var (code, body) = first
             if (isBlocked(code, body)) {
                 val ctx = pluginContext
-                val clearance = if (ctx != null) CfBypass.solve("$apiUrl/content/index?start=0&limit=1", ctx, extraHeaders = mapOf("Authorization" to "Bearer $token")) else null
+                val validate: suspend (String) -> Boolean = { c ->
+                    try {
+                        val r = app.get("$apiUrl/content/$cleanPath", headers = mapOf(
+                            "Authorization" to "Bearer $token", "Cookie" to c,
+                            "Referer" to "https://www.animeonsen.xyz/"
+                        ), timeout = 15L)
+                        r.code == 200 && r.text.trimStart().startsWith("{")
+                    } catch (e: Exception) {
+                        false
+                    }
+                }
+                val clearance = if (ctx != null) CfBypass.solve(
+                    "$apiUrl/content/index?start=0&limit=1", ctx,
+                    extraHeaders = mapOf("Authorization" to "Bearer $token"), validate = validate
+                ) else null
                 if (!clearance.isNullOrBlank()) {
                     Log.d(TAG, "Logs: loadLinks reintentando con cf_clearance")
                     val retry = fetch(request.newBuilder().header("Cookie", clearance).build())

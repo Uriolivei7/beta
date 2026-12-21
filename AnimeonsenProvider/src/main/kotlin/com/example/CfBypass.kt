@@ -75,7 +75,7 @@ object CfBypass {
     private fun cleanUa(wv: WebView): String = wv.settings.userAgentString.orEmpty()
         .ifBlank { "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" }
 
-    private suspend fun solveWithDialog(activity: Activity, pageUrl: String, waitMs: Long, extraHeaders: Map<String, String> = emptyMap()): String? =
+    private suspend fun solveWithDialog(activity: Activity, pageUrl: String, waitMs: Long, extraHeaders: Map<String, String> = emptyMap(), validate: (suspend (String) -> Boolean)? = null): String? =
         withContext(Dispatchers.Main) {
             var dialog: Dialog? = null
             var webView: WebView? = null
@@ -149,8 +149,16 @@ object CfBypass {
                 while (System.currentTimeMillis() < deadline) {
                     val cookies = cm.getCookie(pageUrl).orEmpty()
                     if (Regex("cf_clearance=[^;]{15,}").containsMatchIn(cookies)) {
-                        Log.d(TAG, "cf_clearance obtenida en dialog (${cookies.length} chars)")
-                        return@withContext cookies
+                        // cs3d no confía en la cookie hasta que la petición real funciona:
+                        // una página de challenge reparte cookie antes de terminar.
+                        val ok = validate == null || withContext(Dispatchers.IO) {
+                            runCatching { validate(cookies) }.getOrDefault(false)
+                        }
+                        if (ok) {
+                            Log.d(TAG, "cf_clearance obtenida y validada en dialog (${cookies.length} chars)")
+                            return@withContext cookies
+                        }
+                        Log.w(TAG, "cf_clearance presente pero aun no sirve, esperando...")
                     }
                     if (htmlReady) {
                         Log.d(TAG, "CF dialog: HTML renderizado listo, reutilizando sin clearance")
@@ -174,7 +182,7 @@ object CfBypass {
             }
         }
 
-    suspend fun solve(pageUrl: String, appCtx: Context, waitMs: Long = 45000L, extraHeaders: Map<String, String> = emptyMap()): String? {
+    suspend fun solve(pageUrl: String, appCtx: Context, waitMs: Long = 45000L, extraHeaders: Map<String, String> = emptyMap(), validate: (suspend (String) -> Boolean)? = null): String? {
         challengeUnresolved = false
         val host = pageUrl.substringAfter("//").substringBefore("/")
         cachedClearance?.let { (cookies, ts) ->
@@ -192,7 +200,7 @@ object CfBypass {
                     return cached.first
                 }
                 val result = withContext<String?>(Dispatchers.Main) {
-                    solveWithDialog(activity, pageUrl, 30000L, extraHeaders)
+                    solveWithDialog(activity, pageUrl, 30000L, extraHeaders, validate)
                 }
                 if (!result.isNullOrBlank()) cachedClearance = result to System.currentTimeMillis()
                 result

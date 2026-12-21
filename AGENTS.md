@@ -6151,3 +6151,16 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: el WebView ya no da 401. Si Cloudflare challengea ese request, se resuelve y aparece `cf_clearance obtenida en dialog` + `Logs: reintentando API con cf_clearance...`. Si el WebView obtiene 200 JSON **sin** challenge, no habrá `cf_clearance` y el bucle terminará en `CF dialog timeout...`: eso confirmaría que Cloudflare desafía solo al cliente OkHttp del plugin y que la cookie del WebView no es transferible; en ese caso no queda fix de parser.
+
+## AnimeonsenProvider v11 — validar cf_clearance como cs3d (20 Dic 2026)
+
+**Revisión de cs3d** (`github.com/lelouchcodes11/cs3d`, `app/src/main/kotlin/com/lagradost/cloudstream3/network/CloudflareKiller.kt`): su bypass NO acepta la cookie solo por que aparezca. Tiene un *watcher* que cada 400 ms hace **la petición real** con la cookie y solo la acepta si la respuesta no es 403/503 (`Server: cloudflare`); descarta cookies prematuras. Además usa `WebViewResolver(userAgent = null, useOkhttp = false)` (UA por defecto, sin OkHttp) y cargan la URL original del request.
+
+**Fix v11 (`AnimeonsenProvider.kt` + `CfBypass.kt`)**:
+1. `CfBypass.solve()` acepta un `validate: suspend (String) -> Boolean`; cuando detecta `cf_clearance`, ejecuta ese callback (en `Dispatchers.IO`) y solo devuelve la cookie si la petición real devuelve 200 con JSON. Si no, sigue esperando hasta el deadline (`cf_clearance presente pero aun no sirve, esperando...`).
+2. `apiText` y `loadLinks` pasan un `validate` que repite su petición con `Cookie: <clearance>` y comprueba código 200 + body JSON.
+3. Huella `BUILD v11 cargado - CF cookie validada con peticion real`. Versión **11** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: `cf_clearance obtenida y validada en dialog` + `Logs: reintentando API con cf_clearance...` y lista cargando; si la cookie aparece antes de servir, se ve el log `presente pero aun no sirve` y el bucle sigue. Si el WebView devuelve 200 sin challenge y nunca hay cookie, `CF dialog timeout sin cf_clearance ni HTML` confirma fingerprint distinto entre WebView y OkHttp.
