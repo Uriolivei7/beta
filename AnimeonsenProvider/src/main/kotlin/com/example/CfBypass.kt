@@ -31,6 +31,7 @@ object CfBypass {
     private var cachedClearance: Pair<String, Long>? = null
     private const val CACHE_TTL = 20 * 60 * 1000L
     private var renderedHtml: String? = null
+    private var renderedText: String? = null
     private var challengeUnresolved = false
 
     fun wasChallengeUnresolved(): Boolean = challengeUnresolved
@@ -39,6 +40,13 @@ object CfBypass {
         val h = renderedHtml
         renderedHtml = null
         return h
+    }
+
+    /** Texto plano renderizado: para endpoints JSON devuelve el JSON del body. */
+    fun takeRenderedText(): String? {
+        val t = renderedText
+        renderedText = null
+        return t
     }
 
     private const val PROBE_JS = """
@@ -130,6 +138,13 @@ object CfBypass {
                                 ""
                             }
                             renderedHtml = html
+                            wv.evaluateJavascript("JSON.stringify(document.body ? document.body.innerText : '')") { txt ->
+                                renderedText = try {
+                                    JSONObject("{\"t\":$txt}").getString("t")
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            }
                             val challenge = html.contains("Just a moment") ||
                                 html.contains("challenge-platform") || html.contains("cf_chl") ||
                                 html.contains("Attention Required")
@@ -161,7 +176,8 @@ object CfBypass {
                         Log.w(TAG, "cf_clearance presente pero aun no sirve, esperando...")
                     }
                     if (htmlReady) {
-                        Log.d(TAG, "CF dialog: HTML renderizado listo, reutilizando sin clearance")
+                        Log.d(TAG, "CF dialog: contenido listo, reutilizando respuesta del WebView")
+                        delay(400L) // espera al callback que guarda el texto/JSON renderizado
                         break
                     }
                     // No abortar al primer challenge: en este sitio se resuelve solo

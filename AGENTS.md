@@ -6164,3 +6164,17 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: `cf_clearance obtenida y validada en dialog` + `Logs: reintentando API con cf_clearance...` y lista cargando; si la cookie aparece antes de servir, se ve el log `presente pero aun no sirve` y el bucle sigue. Si el WebView devuelve 200 sin challenge y nunca hay cookie, `CF dialog timeout sin cf_clearance ni HTML` confirma fingerprint distinto entre WebView y OkHttp.
+
+## AnimeonsenProvider v12 — usar el JSON del WebView (20 Dic 2026)
+
+**Log del usuario (v11)**: `dialog html len=419 challenge=false`, `CF dialog: HTML renderizado listo, reutilizando sin clearance`, y justo después `API bloqueada HTTP=403 challenge=true`. No hay `cf_clearance` porque **Cloudflare no desafía al WebView**, solo al OkHttp del plugin (fingerprint distinto). Confirmado: el WebView sí obtiene el JSON del endpoint (el `outerHTML` de ~419 B es el JSON envuelto por el navegador).
+
+**Fix v12**:
+1. `CfBypass` guarda también `document.body.innerText` del WebView (`renderedText`) y expone `takeRenderedText()`.
+2. El diálogo carga **la misma URL pedida** (`url` en `apiText`, `$apiUrl/content/$cleanPath` en `loadLinks`), con el header `Authorization`, en vez de un endpoint fijo.
+3. Si tras el intento con cookie sigue bloqueado, el provider usa `takeRenderedText()` cuando empieza con `{` (JSON) como cuerpo de la respuesta: `Logs: usando JSON renderizado por WebView`.
+4. Huella `BUILD v12 cargado - JSON del WebView cuando OkHttp esta desafiado`. Versión **12** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: `Logs: usando JSON renderizado por WebView (N chars)` y la lista carga, sin depender de `cf_clearance`. Para `loadLinks` debe aparecer `loadLinks usando JSON renderizado por WebView` y el player recibe el link. Riesgo: si el WebView tampoco trae JSON (challenge real no resuelto), `takeRenderedText()` devuelve null y queda el log de bloqueo.

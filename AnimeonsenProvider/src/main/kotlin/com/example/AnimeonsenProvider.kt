@@ -60,7 +60,7 @@ class AnimeonsenProvider : MainAPI() {
                 }
             }
             val clearance = if (ctx != null && !CfBypass.wasChallengeUnresolved())
-                CfBypass.solve("$apiUrl/content/index?start=0&limit=1", ctx, extraHeaders = authHeaders, validate = validate) else null
+                CfBypass.solve(url, ctx, extraHeaders = authHeaders, validate = validate) else null
             if (!clearance.isNullOrBlank()) {
                 Log.d(TAG, "Logs: reintentando API con cf_clearance (${clearance.length} chars)")
                 try {
@@ -71,6 +71,15 @@ class AnimeonsenProvider : MainAPI() {
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Logs: reintento con clearance fallo: ${e.message}")
+                }
+            }
+            if (isBlocked(code, body)) {
+                // Cloudflare desafía solo a OkHttp: el WebView ya trae el JSON del endpoint.
+                val rendered = CfBypass.takeRenderedText()
+                if (!rendered.isNullOrBlank() && rendered.trimStart().startsWith("{")) {
+                    Log.d(TAG, "Logs: usando JSON renderizado por WebView (${rendered.length} chars)")
+                    body = rendered
+                    code = 200
                 }
             }
         }
@@ -363,7 +372,7 @@ class AnimeonsenProvider : MainAPI() {
                     }
                 }
                 val clearance = if (ctx != null) CfBypass.solve(
-                    "$apiUrl/content/index?start=0&limit=1", ctx,
+                    "$apiUrl/content/$cleanPath", ctx,
                     extraHeaders = mapOf("Authorization" to "Bearer $token"), validate = validate
                 ) else null
                 if (!clearance.isNullOrBlank()) {
@@ -371,6 +380,14 @@ class AnimeonsenProvider : MainAPI() {
                     val retry = fetch(request.newBuilder().header("Cookie", clearance).build())
                     code = retry.first
                     body = retry.second
+                }
+                if (isBlocked(code, body)) {
+                    val rendered = CfBypass.takeRenderedText()
+                    if (!rendered.isNullOrBlank() && rendered.trimStart().startsWith("{")) {
+                        Log.d(TAG, "Logs: loadLinks usando JSON renderizado por WebView (${rendered.length} chars)")
+                        body = rendered
+                        code = 200
+                    }
                 }
             }
             if (isBlocked(code, body)) {
