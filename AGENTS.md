@@ -6238,3 +6238,20 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Verificado**: desde PC con Edge CDP el endpoint `api.animeonsen.xyz/v4/content/index` sigue dando 403 `Un momento…` (len 7246), así que el JSON real solo se puede volcar desde el dispositivo. Kotlin aislado (jvm-target 11): 0 errores. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir el home **una sola vez**. Con `adb logcat -s AnimeOnsen:V` buscar `Logs: JSON[2000..2300]=...`. Ese trozo dirá qué es la `R` y permitirá corregir el JSON en v17 (escapar la comilla sin escapar o sanear el campo). Los géneros deben dejar de colgarse por el mutex, aunque seguirán 403 hasta que el fetch serializado termine.
+
+## AnimeonsenProvider v17 — comillas saneadas + prefetch único (21 Dic 2026)
+
+**Log del usuario (v16, 10:18)**: `BUILD v16 cargado` y el volcado `Logs: JSON[2000..2300]=...` fue definitivo:
+`"content_title":"Kashita Maryoku wa \\"Revo Barai\\" de Kyousei Choushuu"`.
+El servidor **duplica el escape**: envía `\\"` (dos barras + comilla) donde un JSON válido lleva `\"` (una barra + comilla). Jackson lee `\\` como barra literal, cierra el string en la comilla y encuentra la `R` de `Revo` donde esperaba `,` → `Unexpected character ('R') ... column: 2124 ... ArrayList[10]`. El usuario confirmó que en otras secciones el carácter es `K`, `L`, etc.: es la primera letra del título entre comillas, no un problema del WebView.
+
+**Segundo problema del mismo log**: los 6 géneros siguen con `API bloqueada HTTP=403` y terminan en `Timed out waiting for 120000 ms` (Comedia y Super Poderes). Con el mutex de v16 los WebViews van en serie, pero cada `fetchJson` tarda ~20 s → 6 × 20 s agota el límite de CS3.
+
+**Fix v17**:
+1. `sanitizeJson()` = `s.replace("\\\\\"", "\\\"")` (reemplaza TODAS las ocurrencias; verificado con Node: el JSON roto pasa a parsear y devuelve el título con comillas reales). Aplicado al `return` de `apiText` y al `parseJson<VideoDataDto>` de `loadLinks`. El log `JSON[2000..2300]` sigue mostrando el original, para diagnóstico.
+2. `CfBypass.prefetchJson(urls, ctx, headers)`: **un solo WebView oculto** carga el endpoint principal y hace `Promise.all` de `fetch()` para el principal + los 6 géneros, guardando cada respuesta en `jsonCache` por URL. `getMainPage` lo llama antes de lanzar las secciones en paralelo → todas caen en caché, sin 6 WebViews en serie ni timeout de 120 s. Sigue usando `jsonMutex`.
+3. Huella `BUILD v17 cargado - comillas saneadas + prefetch unico`. Versión **17** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Verificado**: Kotlin aislado (jvm-target 11) **0 errores**; sanitización validada con Node sobre el título exacto del log. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir el home. Esperado: `prefetchJson guardados=7 de 7`, `Logs Error Principal` desaparece, home con "Recién agregados" + 6 géneros, y sin `Timed out waiting for 120000 ms`. En reproducción: `loadLinks API OK` y sin el error de Jackson.

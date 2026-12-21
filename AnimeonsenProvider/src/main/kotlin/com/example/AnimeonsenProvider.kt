@@ -40,6 +40,9 @@ class AnimeonsenProvider : MainAPI() {
             .trim().takeIf { it.startsWith("{") || it.startsWith("[") }
     }
 
+    /** El API duplica el escape de las comillas en los títulos: \\" -> \". */
+    private fun sanitizeJson(s: String): String = s.replace("\\\\\"", "\\\"")
+
     private suspend fun apiText(url: String, headers: Map<String, String>, timeoutSec: Long = 12L): String? {
         fun isBlocked(code: Int, body: String): Boolean =
             code != 200 || body.contains("Just a moment", true) ||
@@ -104,7 +107,7 @@ class AnimeonsenProvider : MainAPI() {
             Log.w(TAG, "Logs: API bloqueada HTTP=$code challenge=${body.contains("challenge-platform", true)} url=$url")
             return null
         }
-        return body
+        return sanitizeJson(body)
     }
     private var accessToken: String? = null
     private val userAgent = "Aniyomi/App (mobile)"
@@ -178,9 +181,16 @@ class AnimeonsenProvider : MainAPI() {
             "Accept" to "application/json, text/plain, */*"
         )
 
+        val mainEndpoint = "$apiUrl/content/index?start=${(page - 1) * 30}&limit=30"
+        val genreEndpoints = if (page == 1)
+            homeGenres.map { (_, slug) -> "$apiUrl/content/index/genre/$slug?start=0&limit=20" }
+        else emptyList()
+        pluginContext?.let { ctx ->
+            CfBypass.prefetchJson(listOf(mainEndpoint) + genreEndpoints, ctx, requestHeaders)
+        }
+
         try {
-            val response = apiText(
-                "$apiUrl/content/index?start=${(page - 1) * 30}&limit=30", requestHeaders
+            val response = apiText(mainEndpoint, requestHeaders
             ) ?: throw Exception("API bloqueada por Cloudflare")
             val latestRes = AppUtils.parseJson<AnimeListResponse>(response)
             val items = latestRes.content ?: latestRes.result
@@ -424,7 +434,7 @@ class AnimeonsenProvider : MainAPI() {
 
             Log.d(TAG, "Logs: Primeros chars: ${rawText.take(50)}")
 
-            val res = AppUtils.parseJson<VideoDataDto>(rawText)
+            val res = AppUtils.parseJson<VideoDataDto>(sanitizeJson(rawText))
             val videoUrl = res.uri.stream
 
             if (videoUrl.isNotEmpty()) {

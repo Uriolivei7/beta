@@ -150,6 +150,93 @@ object CfBypass {
         }
     }
 
+    /** Trae TODOS los endpoints de una vez en un solo WebView (evita N WebViews en serie). */
+    suspend fun prefetchJson(
+        urls: List<String>,
+        appCtx: Context,
+        headers: Map<String, String>,
+        waitMs: Long = 40000L
+    ) {
+        if (urls.all { jsonCache.containsKey(it) }) return
+        jsonMutex.lock()
+        try {
+            val todo = urls.filterNot { jsonCache.containsKey(it) }
+            if (todo.isEmpty()) return
+            withContext(Dispatchers.Main) {
+                var wv: WebView? = null
+                try {
+                    val state = CompletableDeferred<Map<String, String>>()
+                    wv = WebView(appCtx)
+                    wv.settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        cacheMode = WebSettings.LOAD_NO_CACHE
+                    }
+                    val token = headers["Authorization"]?.removePrefix("Bearer ")?.replace("'", "\\'") ?: ""
+                    val arr = org.json.JSONArray(todo).toString()
+                    val js = """
+(function(){
+  if (window.__pmMap) return;
+  (async function(){
+    var out = {};
+    var urls = $arr;
+    await Promise.all(urls.map(async function(u){
+      try {
+        var r = await fetch(u, {headers:{'Authorization':'Bearer $token'}});
+        out[u] = await r.text();
+      } catch(e) { out[u] = ''; }
+    }));
+    window.__pmMap = JSON.stringify(out);
+  })();
+})()
+"""
+                    wv.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, u: String?) {
+                            wv.evaluateJavascript(js, null)
+                        }
+                    }
+                    wv.loadUrl(todo.first(), headers)
+                    var done = false
+                    repeat((waitMs / 300L).toInt().coerceAtLeast(1)) {
+                        if (done) return@repeat
+                        wv.evaluateJavascript("window.__pmMap || null") { raw ->
+                            if (raw != null && raw != "null") {
+                                try {
+                                    val decoded = JSONObject("{\"d\":$raw}").getString("d")
+                                    val o = JSONObject(decoded)
+                                    val m = mutableMapOf<String, String>()
+                                    for (k in o.keys()) m[k] = o.optString(k)
+                                    if (!state.isCompleted) state.complete(m)
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+                        val map = withTimeoutOrNull(300L) { state.await() }
+                        if (map != null) {
+                            var saved = 0
+                            for ((k, v) in map) {
+                                val t = v.trimStart()
+                                if (t.startsWith("{") || t.startsWith("[")) {
+                                    jsonCache[k] = v
+                                    saved++
+                                }
+                            }
+                            Log.d(TAG, "prefetchJson guardados=$saved de ${todo.size}")
+                            done = true
+                        }
+                    }
+                    if (!done) Log.w(TAG, "prefetchJson timeout sin mapa (${todo.size} urls)")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "prefetchJson fallo: ${t.message}")
+                } finally {
+                    try { wv?.destroy() } catch (_: Exception) {}
+                }
+            }
+        } finally {
+            jsonMutex.unlock()
+        }
+    }
+
     private suspend fun solveWithDialog(activity: Activity, pageUrl: String, waitMs: Long, extraHeaders: Map<String, String> = emptyMap(), validate: (suspend (String) -> Boolean)? = null): String? =
         withContext(Dispatchers.Main) {
             var dialog: Dialog? = null
