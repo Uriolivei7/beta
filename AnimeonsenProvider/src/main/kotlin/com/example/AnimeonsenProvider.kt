@@ -50,7 +50,8 @@ class AnimeonsenProvider : MainAPI() {
         if (isBlocked(code, body)) {
             // El WebView oculto (CloudflareKiller) se cuelga; el diálogo visible sí resuelve.
             val ctx = pluginContext
-            val clearance = if (ctx != null) CfBypass.solve("$mainUrl/", ctx) else null
+            val clearance = if (ctx != null && !CfBypass.wasChallengeUnresolved())
+                CfBypass.solve("$mainUrl/", ctx) else null
             if (!clearance.isNullOrBlank()) {
                 Log.d(TAG, "Logs: reintentando API con cf_clearance (${clearance.length} chars)")
                 try {

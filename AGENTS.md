@@ -6092,3 +6092,21 @@ Huella `BUILD v6 cargado - sin posters de episodio`. Versión **6** (`build.grad
 **Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: aparece el diálogo CF y se cierra solo (`cf_clearance obtenida en dialog`), luego `Logs: reintentando API con cf_clearance...` y la lista carga sin los timeouts de 120 s. Si el diálogo no resuelve, ver `CF dialog: challenge no resuelto en WebView` y no hay más fix desde el plugin.
+
+## AnimeonsenProvider v8 — diálogo espera resolución automática (20 Dic 2026)
+
+**Log del usuario (v7)**: el diálogo se abre, `dialog page finished`, `dialog probe="none"`, `dialog html ... challenge=true` y enseguida `CF dialog: challenge no resuelto en WebView, abortando sin esperar`. Se repite 7 veces (principal + 6 géneros) y todo termina `API bloqueada HTTP=403`.
+
+**Causa en nuestro `CfBypass` (copia de Ninja, que tenía el abort rápido para WSA)**:
+1. Abortaba en cuanto el primer `onPageFinished` aún mostraba challenge, sin esperar los segundos que tarda en resolverse solo (evidencia del usuario en cs3d).
+2. Forzaba UA de Windows + client hints Windows; en el celular eso es un spoof detectable (el WebView real es Android), igual que el navegador normal sí pasa con UA Android.
+
+**Fix v8 (solo la copia de AnimeOnsen)**:
+1. Eliminado el abort anticipado: el bucle espera hasta 30 s sondeando `cf_clearance` cada segundo.
+2. `cleanUa()` usa el **UA nativo del WebView** (Android coherente) y se quitaron los headers `Sec-CH-UA-*` forzados en `loadUrl`.
+3. Si tras el primer intento no hay clearance, `challengeUnresolved = true` y los siguientes géneros no abren más diálogos (evita 7 diálogos y el kill de 120 s).
+4. Huella `BUILD v8 cargado - CF dialog espera resolucion automatica`. Versión **8** (`build.gradle.kts` + `plugins.json`; `fileSize: 0` pendiente).
+
+**Estado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir home. Esperado: un solo diálogo que se cierra solo (`cf_clearance obtenida en dialog`), `Logs: reintentando API con cf_clearance...` y la lista carga; los 6 géneros reutilizan la cookie sin abrir diálogos. Si tras 30 s no hay clearance, queda `CF dialog timeout sin cf_clearance ni HTML` y no hay más fix desde el plugin.

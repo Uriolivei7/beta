@@ -72,7 +72,8 @@ object CfBypass {
 })()
 """
 
-    private fun cleanUa(wv: WebView): String = CHROME_UA
+    private fun cleanUa(wv: WebView): String = wv.settings.userAgentString.orEmpty()
+        .ifBlank { "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" }
 
     private suspend fun solveWithDialog(activity: Activity, pageUrl: String, waitMs: Long): String? =
         withContext(Dispatchers.Main) {
@@ -132,12 +133,7 @@ object CfBypass {
                 }
                 Log.d(TAG, "CF dialog visible: ${pageUrl.take(90)} UA=${ua.take(50)}")
                 dialog.show()
-                wv.loadUrl(pageUrl, mapOf(
-                    "User-Agent" to ua,
-                    "Sec-CH-UA" to "\"Chromium\";v=\"127\", \"Not-A.Brand\";v=\"24\"",
-                    "Sec-CH-UA-Mobile" to "?0",
-                    "Sec-CH-UA-Platform" to "\"Windows\""
-                ))
+                wv.loadUrl(pageUrl)
 
                 val deadline = System.currentTimeMillis() + waitMs
                 while (System.currentTimeMillis() < deadline) {
@@ -150,14 +146,14 @@ object CfBypass {
                         Log.d(TAG, "CF dialog: HTML renderizado listo, reutilizando sin clearance")
                         break
                     }
-                    if (challengeSeen) {
-                        challengeUnresolved = true
-                        Log.w(TAG, "CF dialog: challenge no resuelto en WebView, abortando sin esperar")
-                        break
-                    }
+                    // No abortar al primer challenge: en este sitio se resuelve solo
+                    // en unos segundos (verificado en cs3d). Se espera hasta el deadline.
                     delay(1000L)
                 }
-                if (!htmlReady) Log.w(TAG, "CF dialog timeout sin cf_clearance ni HTML")
+                if (!htmlReady) {
+                    challengeUnresolved = true
+                    Log.w(TAG, "CF dialog timeout sin cf_clearance ni HTML")
+                }
                 null
             } catch (t: Throwable) {
                 Log.w(TAG, "CF dialog error: ${t::class.simpleName}: ${t.message}")
