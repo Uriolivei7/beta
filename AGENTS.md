@@ -6416,3 +6416,10 @@ Para probar si el enlace multiaudio reproduce sin reescribir ~100 clases Java/Ko
 - `.github/workflows/build.yml`: paso "Copy built plugins" añade `cp -f "$GITHUB_WORKSPACE/src/prebuilt/AniPmProvider.cs3" "$GITHUB_WORKSPACE/builds/" || true`, porque el clean del CI borra `*.cs3` de `builds` y solo copia artefactos `*/build/*.cs3` de Gradle.
 - Flujo: push a `master` → Actions publica `builds/AniPmProvider.cs3` + `plugins.json` → instalar v7 y probar `AniPm MultiAudio`.
 - Si reproduce, se puede evaluar el port completo a Kotlin (solo entonces; incluye quitar `com.phisher98.donation` y reemplazar kotlinx-serialization por Jackson, según la regla del repo).
+
+### AniPm v7 no cargaba: checksum del DEX (22 Dic 2026)
+El `.cs3` sí se publicó en `builds` (idéntico al parcheado), pero CloudStream fallaba al cargarlo. **Causa**: parchear bytes de `classes.dex` a mano deja desactualizados los campos del header DEX, que ART verifica al abrir:
+- `checksum` (offset 8, 4 bytes LE) = **Adler-32 de `dex[12..fin]`** (validado contra el original: `E91104D5` == calculado).
+- `signature` (offset 12, 20 bytes) = **SHA-1 de `dex[32..fin]`** (validado contra el original).
+**Orden obligatorio**: (1) parchear UA → (2) recalcular SHA-1 de `dex[32..fin]` y escribir en 12..31 → (3) recalcular Adler-32 de `dex[12..fin]` (ya con la firma nueva) y escribir en 8..11 → (4) verificar ambos.
+Rehecho desde `AniPm.cs3` original: `prebuilt/AniPmProvider.cs3` (240415 B), `checksum=887605EC`, `sig=09-6A-33-95-...`, `version=7`, `fileSize=240415` en `plugins.json`. `build.yml` en HEAD ya copia desde `src/prebuilt/`. Pendiente: commit/push de esos 2 archivos y volver a probar la carga y reproducción.
