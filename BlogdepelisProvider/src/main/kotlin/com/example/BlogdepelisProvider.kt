@@ -14,7 +14,7 @@ import java.net.URLEncoder
 class BlogdepelisProvider : MainAPI() {
     override var mainUrl = "https://blogdepelis.net"
     override var name = "BlogDePelis"
-    override val supportedTypes = setOf(TvType.Movie)
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Cartoon)
     override var lang = "mx"
     override val hasMainPage = true
     override val hasDownloadSupport = false
@@ -27,11 +27,6 @@ class BlogdepelisProvider : MainAPI() {
     private val streamRegex = Regex("""["']file["']\s*:\s*["']([^"']+\.m3u8[^"']*)["']""", RegexOption.IGNORE_CASE)
     private val bandwidthRegex = Regex("""BANDWIDTH=(\d+)""")
 
-    /**
-     * El master de algunos títulos declara BANDWIDTH x1000 (ej. 2259337000 > Int.MAX_VALUE).
-     * hls.js en la web lo acepta, pero HlsPlaylistParser de media3 usa Integer.parseInt y
-     * lanza NumberFormatException (error de fuente). Sanamos los valores al vuelo.
-     */
     override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor = Interceptor { chain ->
         val request = chain.request()
         val response = chain.proceed(request)
@@ -118,7 +113,7 @@ class BlogdepelisProvider : MainAPI() {
             return false
         }
         val origin = Regex("""^(https?://[^/]+)""").find(iframe)?.groupValues?.get(1) ?: paulinitoReferer.removeSuffix("/")
-        // El embed exige Referer del sitio; el CDN de video exige Referer del embed.
+
         val embedHtml = try {
             app.get(iframe, headers = siteHeaders, timeout = 20L).text
         } catch (e: Exception) {

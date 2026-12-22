@@ -6467,3 +6467,17 @@ El master de `blush.9bg.net` declara `BANDWIDTH` multiplicado por 1000 (`6863290
 **Fix v3**: `getVideoInterceptor` (se activa porque `source = name`) reescribe el master `.m3u8` al vuelo: si algún `BANDWIDTH` > `Int.MAX_VALUE`, divide **todos** los `BANDWIDTH` por 1000 (valores reales: 686329 / 909832 / 2259337 / 1944854) y devuelve el body limpio con `Content-Type: application/vnd.apple.mpegurl`, quitando `Content-Length`/`Content-Encoding`. Log `master BANDWIDTH saneado`. Las variantes y segmentos pasan sin cambios.
 Huella `BUILD v3 cargado - BANDWIDTH saneado para ExoPlayer`, versión **3** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :BlogdepelisProvider:make --console=plain -q`.
 **Pendiente**: compilar/subir, actualizar `fileSize`, instalar y reproducir High School Musical 2; esperado `master BANDWIDTH saneado` y reproducción sin error.
+
+## AnimeonsenProvider v22 — posters de favoritos rotos tras reinicio: puerto fijo (22 Dic 2026)
+**Reporte del usuario**: BlogDePelis perfecto. En AnimeOnsen los posters cargan bien al principio, pero tras horas o al día siguiente los favoritos se guardan **sin poster**; antes de los cambios de Cloudflare no pasaba.
+
+**Causa raíz**: `AnimeOnsenImageProxy` (v18) usaba `ServerSocket(0)` → **puerto efímero aleatorio en cada arranque de la app**. Los favoritos guardan la URL `http://127.0.0.1:<puerto>/i/<id>`; al reiniciar la app el puerto cambia y Coil no puede conectar → sin poster. Antes del proxy la URL era la directa `https://api.animeonsen.xyz/v4/image/210x300/<id>` (estable, pero con UA Chrome da 403 CF).
+
+**Fix v22**:
+1. `AnimeOnsenImageProxy` intenta fijar `FIXED_PORT = 17866` (y 17867..17873 si ocupado), con fallback efímero solo si todos fallan. Así la URL guardada en favoritos sigue válida entre reinicios.
+2. `ensureStarted()` llamado desde `AnimeonsenPlugin.load()` para que el proxy escuche apenas carga el plugin, incluso si se abre un favorito directamente sin pasar por home/búsqueda.
+3. Huella `BUILD v22 cargado - proxy posters en puerto fijo`, versión **22** (`fileSize: 0` pendiente).
+
+**Verificado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir, actualizar `fileSize`, instalar y abrir home + un favorito **después de reiniciar la app**: esperado `ImageProxy escuchando en 17866` y posters visibles. Nota: los favoritos creados con v18-v21 guardan el puerto aleatorio antiguo; se arreglan solos al volver a abrirlos desde home/búsqueda (o re-agregándolos), y desde v22 en adelante todos usarán 17866.
