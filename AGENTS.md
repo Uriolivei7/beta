@@ -6389,3 +6389,30 @@ El servidor **duplica el escape**: envía `\\"` (dos barras + comilla) donde un 
 **Verificado**: Kotlin aislado (jvm-target 11) **0 errores** en los 4 módulos. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NinjaProvider:make --console=plain -q`.
 
 **Pendiente**: cuando el sitio retire el challenge, el plugin volverá a funcionar sin cambios (home/search/load/loadLinks). Mientras tanto, usar otros providers del repo para el mismo contenido (Tioanime, Jkanime, Animeav1, Monoschinos, Animeflvnet). Log esperado en estado bloqueado: `CF challenge no resuelto en este dispositivo/red, sin enlaces` en ~2-4 s, sin `Timed out waiting for 120000 ms`.
+
+## AniPm.cs3 (externo) — error 2004 en "AniPm MultiAudio" (22 Dic 2026, parche v7)
+
+**Solicitud**: revisar `AniPm.cs3` (240404 B, `manifest.json`: `com.anipm.AniPmPlugin`, `name=AniPm`, `version=6`) de otro repo, donde el enlace multiaudio da `ERROR_CODE_IO_BAD_HTTP_STATUS (2004)`, para poder agregarlo al repo del usuario.
+
+**Arquitectura verificada (jadx `--comments-level debug`, 97 clases)**:
+- API `https://ani.pm/api/anime/beta-server/{id}` → `{"available":true,"origin":"https://beta.cno.to","path":"/watch/cowboy-bebop-1","episodes":[1..26],"audio":["eng","jpn"],...}`.
+- `AniPm.emitBetaServer` construye `$origin/hls/$num-$slug/E%04d/master.m3u8` (p.ej. `https://beta.cno.to/hls/1-cowboy-bebop/E0001/master.m3u8`), lo valida con `AniPmApi.betaMasterVerified` (GET con `User-Agent: Chrome/131` + `Referer: $origin/`, exige 200 y `#EXTM3U`) y emite `newExtractorLink("AniPm MultiAudio", "AniPm Multi Audio", url, M3U8)` con headers `User-Agent: Chrome/131` y `Referer: $origin/`.
+- El master trae 5 pistas de audio (`audio-eng`, `audio-jpn`, `audio-jpn-2`, `audio-ger`, `audio-ita`), 4 calidades de vídeo y ~30 subtítulos — es el enlace multiaudio.
+
+**Causa raíz del 2004 (matriz medida en vivo)**: `beta.cno.to` devuelve **403** al `User-Agent: Chrome/131.0.0.0` que pone el cs3 (tanto en `betaMasterVerified` como en el link del reproductor), y **200 `application/vnd.apple.mpegurl`** con UA Android de 118 bytes (`... Chrome/120.0.0.0 Mobile Safari/537.36`). CS3 aplica `link.headers["User-Agent"]`, así que el player heredaba el UA que el CDN rechaza → 403 → 2004. La misma regla de UA ya documentada en AnimeOnsen v21 y Doramasia v11.
+
+**Segundo hallazgo (fuera del plugin)**: las playlists de variante apuntan a otros hosts (`beamcube.top`, `glowbulb.top`, `flashpod.top` según anime), que desde el PC devuelven **502 `beamcube.top | 502: Bad gateway`** (Cloudflare, origen caído) con cualquier UA, y `beta.cno.to` sirve la misma ruta de segmento también en 502. El master y las variantes sí responden 200. Ese 502 es del servidor/edge y no se arregla con headers; en la red/dispositivo del usuario podría estar sano.
+
+**Parche aplicado (sin Gradle, sin recompilar 97 clases)**: el UA del DEX aparece **una sola vez** y mide exactamente **111 bytes**. Se reemplazó en `classes.dex` por un UA Android de **111 bytes exactos** (`Mozilla/5.0 (Linux; Android 13; SM-A065M) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36`, verificado 200 en el master), manteniendo todos los offsets del DEX. `manifest.json` subido de `version: 6` a `version: 7` para que reemplace al instalado.
+- Salida: `AniPmProvider.cs3` (240416 B) en la raíz de `beta`. El original `AniPm.cs3` queda intacto.
+- No se tocó `source` (`"AniPm MultiAudio"` != `"AniPm"`): no hace falta interceptor porque el UA viaja en `link.headers`.
+
+**Pendiente en dispositivo**: instalar `AniPmProvider.cs3` v7 y reproducir el enlace `AniPm MultiAudio`. Esperado: master y variantes en 200. Si sigue 2004, capturar el status HTTP del **primer segmento** (`00001.webp`/`.m4s`) en `beamcube.top`/similar: si es 502, es caída del CDN de segments y no hay fix desde el plugin; si es 403 con otro UA, ajustar.
+
+### Integración de AniPm v7 en el repo (22 Dic 2026)
+Para probar si el enlace multiaudio reproduce sin reescribir ~100 clases Java/Kotlin, se integra el `.cs3` parcheado como artefacto precompilado:
+- `AniPmProvider.cs3` (240416 B, parche v7) en la raíz de `beta` (el `AniPm.cs3` original queda intacto).
+- `plugins.json`: entrada `AniPm` / `AniPmProvider` v7, `fileSize: 240416`, `url=.../builds/AniPmProvider.cs3` (89 entradas, JSON validado).
+- `.github/workflows/build.yml`: paso "Copy built plugins" añade `cp -f "$GITHUB_WORKSPACE/src/AniPmProvider.cs3" "$GITHUB_WORKSPACE/builds/" || true`, porque el clean del CI borra `*.cs3` de `builds` y solo copia artefactos `*/build/*.cs3` de Gradle. Sin esa línea, el `.cs3` desaparecería en el próximo run.
+- Flujo: push a `master` → Actions publica `builds/AniPmProvider.cs3` + `plugins.json` → instalar v7 y probar `AniPm MultiAudio`.
+- Si reproduce, se puede evaluar el port completo a Kotlin (solo entonces; incluye quitar `com.phisher98.donation` y reemplazar kotlinx-serialization por Jackson, según la regla del repo).

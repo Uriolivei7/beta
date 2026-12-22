@@ -78,6 +78,7 @@ jobs:
         run: |
           cd $GITHUB_WORKSPACE/src
           find . -path '*/build/*.cs3' -not -path '*/builds/*' -not -path '*/.gradle/*' -exec cp {} $GITHUB_WORKSPACE/builds/ \;
+          cp -f "$GITHUB_WORKSPACE/src/AniPmProvider.cs3" "$GITHUB_WORKSPACE/builds/" || true
           echo "=== .cs3 files in builds ==="
           ls -la $GITHUB_WORKSPACE/builds/*.cs3 || echo "NO .cs3 FILES FOUND"
 
