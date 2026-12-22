@@ -6411,8 +6411,8 @@ El servidor **duplica el escape**: envía `\\"` (dos barras + comilla) donde un 
 
 ### Integración de AniPm v7 en el repo (22 Dic 2026)
 Para probar si el enlace multiaudio reproduce sin reescribir ~100 clases Java/Kotlin, se integra el `.cs3` parcheado como artefacto precompilado:
-- `AniPmProvider.cs3` (240416 B, parche v7) en la raíz de `beta` (el `AniPm.cs3` original queda intacto).
+- `prebuilt/AniPmProvider.cs3` (240416 B, parche v7) — **en `prebuilt/`, no en la raíz**: `.gitignore` tiene `/*.cs3`, así que un `.cs3` en la raíz nunca se commitea (commit `8baceae2` dejó fuera el archivo y por eso no aparecía en `builds`). El `AniPm.cs3` original queda intacto en la raíz, ignorado.
 - `plugins.json`: entrada `AniPm` / `AniPmProvider` v7, `fileSize: 240416`, `url=.../builds/AniPmProvider.cs3` (89 entradas, JSON validado).
-- `.github/workflows/build.yml`: paso "Copy built plugins" añade `cp -f "$GITHUB_WORKSPACE/src/AniPmProvider.cs3" "$GITHUB_WORKSPACE/builds/" || true`, porque el clean del CI borra `*.cs3` de `builds` y solo copia artefactos `*/build/*.cs3` de Gradle. Sin esa línea, el `.cs3` desaparecería en el próximo run.
+- `.github/workflows/build.yml`: paso "Copy built plugins" añade `cp -f "$GITHUB_WORKSPACE/src/prebuilt/AniPmProvider.cs3" "$GITHUB_WORKSPACE/builds/" || true`, porque el clean del CI borra `*.cs3` de `builds` y solo copia artefactos `*/build/*.cs3` de Gradle.
 - Flujo: push a `master` → Actions publica `builds/AniPmProvider.cs3` + `plugins.json` → instalar v7 y probar `AniPm MultiAudio`.
 - Si reproduce, se puede evaluar el port completo a Kotlin (solo entonces; incluye quitar `com.phisher98.donation` y reemplazar kotlinx-serialization por Jackson, según la regla del repo).
