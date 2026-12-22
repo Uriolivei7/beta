@@ -6423,3 +6423,27 @@ El `.cs3` sí se publicó en `builds` (idéntico al parcheado), pero CloudStream
 - `signature` (offset 12, 20 bytes) = **SHA-1 de `dex[32..fin]`** (validado contra el original).
 **Orden obligatorio**: (1) parchear UA → (2) recalcular SHA-1 de `dex[32..fin]` y escribir en 12..31 → (3) recalcular Adler-32 de `dex[12..fin]` (ya con la firma nueva) y escribir en 8..11 → (4) verificar ambos.
 Rehecho desde `AniPm.cs3` original: `prebuilt/AniPmProvider.cs3` (240415 B), `checksum=887605EC`, `sig=09-6A-33-95-...`, `version=7`, `fileSize=240415` en `plugins.json`. `build.yml` en HEAD ya copia desde `src/prebuilt/`. Pendiente: commit/push de esos 2 archivos y volver a probar la carga y reproducción.
+
+### Veredicto final AniPm v7: 2004 por caída del CDN de segmentos (22 Dic 2026)
+El usuario confirma que v7 ya **carga** (el fix del header DEX funcionó) pero `AniPm MultiAudio` sigue dando `ERROR_CODE_IO_BAD_HTTP_STATUS (2004)`. Barrido en vivo de 60 IDs de `https://ani.pm/api/anime/beta-server/{id}` con el UA Android parcheado:
+- Master `beta.cno.to` y playlists de variante responden 200 con el UA Android (el parche de UA era correcto y necesario).
+- Los **segmentos** viven en `beamcube.top`, `glowbulb.top` o `flashpod.top` y devuelven **502 `Bad gateway`** de Cloudflare en **16 de 17** casos medidos (solo `id=21` One Piece EP1 devolvió `200 video/mp4`; 2 masters también daban 502).
+- El 502 aparece con todos los UAs probados (Chrome/131, Chrome/146, Android, okhttp, sin UA) y pidiendo la misma ruta a `beta.cno.to` → es caída del origen del CDN de AniPm, no headers ni fingerprint.
+**Conclusión**: no hay fix desde el plugin. El parche v7 queda como la versión correcta del código (sin el 403 del master); cuando el CDN de segmentos vuelva, el enlace multiaudio reproducirá sin cambios. Para comprobarlo en dispositivo, probar One Piece EP1 (`id=21`), único con segmento 200 en el barrido.
+
+## BlogDePelis — High School Musical 2 no reproduces (22 Dic 2026, módulo Kotlin v1)
+
+**Solicitud**: revisar `BlogDePelis.cs3` (218643 B, `com.BlogDePelis.BlogDePelisProvider`, v1): High School Musical 2 no reproduce y da error, mientras en la web sí.
+
+**Arquitectura verificada (jadx, 58 clases)**: sitio `https://blogdepelis.net` (WordPress). High School Musical 2 = `high-school-musical-2.html` (2º resultado de `?s=high+school+musical`, id 90). La ficha trae un único `<iframe src="https://paulinito.com/player/YQOOq48GmAF0Ltl/">`. El embed de paulinito trae `sources:[{"file":"https://blush.9bg.net/.../video.m3u8","label":"HD","type":"application/x-mpegURL"}]`. Muestreadas 5 películas: **todas** usan `paulinito.com`.
+
+**Causa raíz (matriz medida en vivo)**: el CDN `blush.9bg.net` exige **`Referer: https://paulinito.com/`** en master, variantes y segmentos; sin él (o con `https://blogdepelis.net/`, o sin referer) devuelve **404** → error de reproducción. Con ese referer, master/variantes/segmentos devuelven **200** (`video/mp2t`, sync `0x47`) incluso con UA `ExoPlayerLib/2.19.1`. UA no influye. El cs3 calcula el origin del embed en `resolveJwEmbed`, pero el enlace emitido (`resolveJwEmbed$4/$5` → `referer = $origin + "/"`) no asegura ese Referer en la cadena de reproducción.
+
+**Solución aplicada**: en vez de parchear DEX a ciegas, se creó un módulo Kotlin limpio **`BlogdepelisProvider/`** (v1) que cubre el flujo real del sitio:
+- `getMainPage`/`search`: tarjetas `a[href$='.html']` con título/póster.
+- `load`: `newMovieLoadResponse` con `og:title`/`h1`, `og:image`, sinopsis.
+- `loadLinks`: ficha → `iframe[src]` → GET del embed con `Referer: <origin>/` → regex `["']file["']:\s*["']([^"']+\.m3u8[^"']*)["']` → emite `newExtractorLink(name, "$name HD", master, M3U8)` con **`referer = "https://paulinito.com/"` y `headers = User-Agent + Referer`** en el link (CS3 los aplica a master, variantes y segmentos). `source = name`.
+- Archivos: `build.gradle.kts`, `AndroidManifest.xml`, `BlogdepelisPlugin.kt`, `BlogdepelisProvider.kt`; `plugins.json` entrada `BlogDePelis`/`BlogdepelisProvider` v1 (`fileSize: 0`, 90 entradas). El `BlogDePelis.cs3` externo queda intacto.
+- Verificación: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :BlogdepelisProvider:make --console=plain -q`.
+
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, desinstalar el `BlogDePelis.cs3` externo para evitar duplicado, instalar `BlogdepelisProvider` v1 y reproducir High School Musical 2. Esperado: `loadLinks emitidos=1 origin=https://paulinito.com` y reproducción sin error.
