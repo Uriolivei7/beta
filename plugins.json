@@ -1687,4 +1687,22 @@
    "iconUrl": "https://www.google.com/s2/favicons?domain=ani.pm&sz=%size%",
    "language": "en",
    "fileSize": 240415
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/BlogdepelisProvider.cs3",
+   "status": 1,
+   "version": 1,
+   "apiVersion": 1,
+   "name": "BlogDePelis",
+   "internalName": "BlogdepelisProvider",
+   "authors": [
+    "Ranita"
+   ],
+   "description": "https://blogdepelis.net/",
+   "tvTypes": [
+    "Movie"
+   ],
+   "iconUrl": "https://blogdepelis.net/wp-content/uploads/2026/08/cropped-62f9606d-55d9-4145-af09-46df9ff4b90c-32x32.png",
+   "language": "mx",
+   "fileSize": 0
   }]
