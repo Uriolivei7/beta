@@ -72,9 +72,9 @@ class BlogdepelisProvider : MainAPI() {
             return false
         }
         val origin = Regex("""^(https?://[^/]+)""").find(iframe)?.groupValues?.get(1) ?: paulinitoReferer.removeSuffix("/")
-        val embedHeaders = mapOf("User-Agent" to UA, "Referer" to "$origin/")
+        // El embed exige Referer del sitio; el CDN de video exige Referer del embed.
         val embedHtml = try {
-            app.get(iframe, headers = embedHeaders, timeout = 20L).text
+            app.get(iframe, headers = siteHeaders, timeout = 20L).text
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.w(tag, "loadLinks embed fallo: ${e.message}")

@@ -6447,3 +6447,14 @@ El usuario confirma que v7 ya **carga** (el fix del header DEX funcionó) pero `
 - Verificación: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :BlogdepelisProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, desinstalar el `BlogDePelis.cs3` externo para evitar duplicado, instalar `BlogdepelisProvider` v1 y reproducir High School Musical 2. Esperado: `loadLinks emitidos=1 origin=https://paulinito.com` y reproducción sin error.
+
+### BlogdepelisProvider v2 — dos Referers distintos (22 Dic 2026)
+**Log del usuario (v1)**: `BUILD v1 cargado`, `search 'high school' -> 3`, `load 'High School Musical 2' poster=true`, pero `loadLinks sin m3u8 en embed len=1333` en las 3 películas.
+
+**Causa**: matriz medida en vivo sobre `https://paulinito.com/player/YQOOq48GmAF0Ltl/`:
+- `Referer: https://blogdepelis.net/` → **200** len≈2278 con el m3u8 (cualquier UA, incluso ExoPlayerLib).
+- `Referer: https://paulinito.com/` o sin Referer → **403** len≈966 (en el dispositivo, página challenge ~1333 B).
+Mientras tanto el CDN `blush.9bg.net` exige **`Referer: https://paulinito.com/`**. Son dos Referers distintos en la misma cadena; v1 usaba el del CDN también para el embed.
+
+**Fix v2**: `loadLinks` hace el GET del embed con `siteHeaders` (`Referer: https://blogdepelis.net/`) y mantiene `origin=https://paulinito.com` para el `ExtractorLink` emitido. Huella `BUILD v2 cargado - referer sitio en embed, paulinito en video`, versión **2** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :BlogdepelisProvider:make --console=plain -q`.
+**Pendiente**: compilar/subir, actualizar `fileSize`, instalar y reproducir High School Musical 2; esperado `loadLinks emitidos=1 origin=https://paulinito.com`.
