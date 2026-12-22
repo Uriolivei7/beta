@@ -4,6 +4,9 @@ import android.util.Log
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.coroutines.CancellationException
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.net.URLEncoder
@@ -22,6 +25,49 @@ class BlogdepelisProvider : MainAPI() {
     private val siteHeaders = mapOf("User-Agent" to UA, "Referer" to "$mainUrl/")
     private val paulinitoReferer = "https://paulinito.com/"
     private val streamRegex = Regex("""["']file["']\s*:\s*["']([^"']+\.m3u8[^"']*)["']""", RegexOption.IGNORE_CASE)
+    private val bandwidthRegex = Regex("""BANDWIDTH=(\d+)""")
+
+    /**
+     * El master de algunos títulos declara BANDWIDTH x1000 (ej. 2259337000 > Int.MAX_VALUE).
+     * hls.js en la web lo acepta, pero HlsPlaylistParser de media3 usa Integer.parseInt y
+     * lanza NumberFormatException (error de fuente). Sanamos los valores al vuelo.
+     */
+    override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor = Interceptor { chain ->
+        val request = chain.request()
+        val response = chain.proceed(request)
+        val isPlaylist = request.url.toString().contains(".m3u8", true) ||
+            response.header("Content-Type").orEmpty().contains("mpegurl", true)
+        if (!isPlaylist || response.code != 200) return@Interceptor response
+        val body = response.body ?: return@Interceptor response
+        val text = try {
+            body.string()
+        } catch (_: Exception) {
+            return@Interceptor response
+        }
+        val fixed = fixBandwidth(text)
+        if (fixed != text) Log.d(tag, "master BANDWIDTH saneado (${text.length} -> ${fixed.length})")
+        val ct = if (fixed != text) "application/vnd.apple.mpegurl" else (response.header("Content-Type") ?: "application/vnd.apple.mpegurl")
+        response.newBuilder()
+            .removeHeader("Content-Length")
+            .removeHeader("Content-Encoding")
+            .body(fixed.toByteArray().toResponseBody(ct.toMediaTypeOrNull()))
+            .build()
+    }
+
+    private fun fixBandwidth(text: String): String {
+        val overflow = text.lineSequence()
+            .filter { it.startsWith("#EXT-X-STREAM-INF") }
+            .mapNotNull { bandwidthRegex.find(it)?.groupValues?.get(1)?.toLongOrNull() }
+            .any { it > Int.MAX_VALUE }
+        if (!overflow) return text
+        return text.split("\n").joinToString("\n") { line ->
+            if (!line.startsWith("#EXT-X-STREAM-INF")) line
+            else bandwidthRegex.replace(line) { m ->
+                val v = m.groupValues[1].toLongOrNull() ?: return@replace m.value
+                "BANDWIDTH=${v / 1000}"
+            }
+        }
+    }
 
     override val mainPage = mainPageOf("inicio" to mainUrl)
 

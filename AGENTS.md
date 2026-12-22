@@ -6458,3 +6458,12 @@ Mientras tanto el CDN `blush.9bg.net` exige **`Referer: https://paulinito.com/`*
 
 **Fix v2**: `loadLinks` hace el GET del embed con `siteHeaders` (`Referer: https://blogdepelis.net/`) y mantiene `origin=https://paulinito.com` para el `ExtractorLink` emitido. Huella `BUILD v2 cargado - referer sitio en embed, paulinito en video`, versión **2** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :BlogdepelisProvider:make --console=plain -q`.
 **Pendiente**: compilar/subir, actualizar `fileSize`, instalar y reproducir High School Musical 2; esperado `loadLinks emitidos=1 origin=https://paulinito.com`.
+
+### BlogdepelisProvider v3 — BANDWIDTH x1000 revienta ExoPlayer (22 Dic 2026)
+**Log del usuario (v2)**: `loadLinks emitidos=1 origin=https://paulinito.com`, pero HSM2 falla con `ERROR_CODE_IO_UNSPECIFIED (2000)`; las otras 2 películas sí reproducen. Causa exacta en el stack:
+`java.lang.NumberFormatException: For input string: "2259337000"` en `androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser.parseIntAttr` → `parseMultivariantPlaylist`.
+El master de `blush.9bg.net` declara `BANDWIDTH` multiplicado por 1000 (`686329000`, `909832000`, `2259337000`, `1944854000`); el de 720p **supera `Int.MAX_VALUE` (2147483647)**. hls.js de la web usa Number de 64 bits y lo acepta; media3 usa `Integer.parseInt` y aborta. Solo afecta a títulos cuyo master tiene algún valor > 2^31-1.
+
+**Fix v3**: `getVideoInterceptor` (se activa porque `source = name`) reescribe el master `.m3u8` al vuelo: si algún `BANDWIDTH` > `Int.MAX_VALUE`, divide **todos** los `BANDWIDTH` por 1000 (valores reales: 686329 / 909832 / 2259337 / 1944854) y devuelve el body limpio con `Content-Type: application/vnd.apple.mpegurl`, quitando `Content-Length`/`Content-Encoding`. Log `master BANDWIDTH saneado`. Las variantes y segmentos pasan sin cambios.
+Huella `BUILD v3 cargado - BANDWIDTH saneado para ExoPlayer`, versión **3** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :BlogdepelisProvider:make --console=plain -q`.
+**Pendiente**: compilar/subir, actualizar `fileSize`, instalar y reproducir High School Musical 2; esperado `master BANDWIDTH saneado` y reproducción sin error.
