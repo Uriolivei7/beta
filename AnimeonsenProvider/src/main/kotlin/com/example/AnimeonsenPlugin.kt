@@ -8,8 +8,7 @@ import android.util.Log
 @CloudstreamPlugin
 class AnimeonsenPlugin: Plugin() {
     override fun load(context: Context) {
-        Log.i("AnimeOnsen", "BUILD v22 cargado - proxy posters en puerto fijo")
-        AnimeOnsenImageProxy.ensureStarted()
+        Log.i("AnimeOnsen", "BUILD v23 cargado - puerto fijo, proxy al primer poster")
         AnimeonsenProvider.pluginContext = context
         registerMainAPI(AnimeonsenProvider())
     }

@@ -6481,3 +6481,12 @@ Huella `BUILD v3 cargado - BANDWIDTH saneado para ExoPlayer`, versión **3** (`f
 **Verificado**: Kotlin aislado (jvm-target 11) **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente en dispositivo**: compilar/subir, actualizar `fileSize`, instalar y abrir home + un favorito **después de reiniciar la app**: esperado `ImageProxy escuchando en 17866` y posters visibles. Nota: los favoritos creados con v18-v21 guardan el puerto aleatorio antiguo; se arreglan solos al volver a abrirlos desde home/búsqueda (o re-agregándolos), y desde v22 en adelante todos usarán 17866.
+
+## AnimeonsenProvider v23 — quitar arranque del proxy en Plugin.load (22 Dic 2026)
+**Reporte**: el usuario dice que "no se puede cargar Animeonsen" tras v22 (sin mensaje de error pegado).
+
+**Verificación del artefacto v22 en `builds`**: `AnimeonsenProvider.cs3` 71972 B, zip válido con `manifest.json` (`version=22`, `com.example.AnimeonsenPlugin`) + `classes.dex`, Adler-32 y SHA-1 correctos, coincides con el source del commit `c4a9b695`. Descompilado: `AnimeonsenPlugin.load()` llama `AnimeOnsenImageProxy.ensureStarted()` → `ServerSocket(17866..17873)`. Esa es **la única operación nueva en tiempo de carga** respecto a v21.
+
+**Fix v23**: se quita `ensureStarted()` de `Plugin.load()`. El puerto fijo `FIXED_PORT = 17866` se conserva y el proxy arranca igual al primer `poster(id)` (que ocurre en `getMainPage`, `search` y `load`, incluido abrir un favorito). Así `load()` vuelve a ser idéntico al de v21 que sí cargaba. Huella `BUILD v23 cargado - puerto fijo, proxy al primer poster`, versión **23** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Si sigue sin cargar**: hace falta el mensaje exacto de CloudStream (`Failed to load plugin AnimeonsenProvider: ...`) y la línea `PluginManager` de logcat sin filtrar, para distinguir entre caché corrupta, Modo seguro ACTIVADO o `NoClassDefFoundError`. No hacer más cambios a ciegas.
