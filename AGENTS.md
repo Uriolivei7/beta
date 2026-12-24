@@ -6555,3 +6555,12 @@ Verificado en vivo: `GET /v4/content/index?start=0&limit=30` sin token → **401
 3. Huella `BUILD v28 cargado - fetchJson individual con reintento`, versión **28** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente**: compilar/subir, actualizar `fileSize`, instalar y abrir home. Esperado: `getMainPage caché=7/7` (o al menos el principal + varios géneros) y filas visibles a la primera, sin `prefetchJson sin resultados`.
+
+## AnimeonsenProvider v29 — calentar CF con diálogo antes del WebView oculto (24 Dic 2026)
+**Log del usuario (v28)**: `getMainPage caché=0/7` (14 `fetchJson` ocultos fallaron), pero en el **mismo log** `CF dialog visible` → `dialog html len=740 challenge=false` → `usando JSON del WebView para .../search/returner (541 chars)` sí funcionó justo después del diálogo.
+
+**Causa raíz del orden**: los WebViews ocultos (`fetchJson`/`prefetchJson`) necesitan las cookies de sesión que **solo el diálogo visible** consigue (`cf_clearance` / cookies en `CookieManager`). Antes de ese diálogo, todo fetch oculto es desafiado aunque el Bearer sea válido; después, el mismo fetch pasa. v28 quemaba 65 s en fetches ocultos antes de que `apiText` abriera el diálogo.
+
+**Fix v29**: en `getMainPage`, `search`, `load` y `loadLinks` se llama **primero** a `CfBypass.solve(url, ctx, extraHeaders = Bearer)` (con caché de 20 min por host, así que solo abre el diálogo cuando hace falta) y **después** al prefetch/fetchJson. En `getMainPage`: solve → `prefetchJson` (15 s) → rellenar faltantes con `fetchJson` (12 s, presupuesto 55 s). Huella `BUILD v29 cargado - CF dialog antes de prefetch`, versión **29** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente**: compilar/subir, actualizar `fileSize`, instalar y abrir home. Esperado: `CF dialog` (una vez, o `CF clearance reutilizada`), luego `prefetchJson guardados=7 de 7` / `getMainPage caché=7/7` y filas visibles a la primera, sin 403 ni timeouts de 120 s.

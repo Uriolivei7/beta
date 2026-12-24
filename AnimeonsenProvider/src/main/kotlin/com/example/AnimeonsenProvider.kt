@@ -191,17 +191,17 @@ class AnimeonsenProvider : MainAPI() {
         else emptyList()
         val ctx = pluginContext
         if (ctx != null) {
-            // fetchJson individual: es el que pasa el challenge en el dispositivo;
-            // el prefetch masivo de 7 URLs falla aunque una sola sea desafiada.
+            // 1) Calentar la sesión Cloudflare con el diálogo visible (deja cookies en CookieManager).
+            //    Sin este paso, los WebViews ocultos son desafiados aunque el token sea válido.
+            CfBypass.solve(mainEndpoint, ctx, extraHeaders = mapOf("Authorization" to "Bearer $token"))
+            // 2) Prefetch en un solo WebView ya con la sesión caliente, y rellenar faltantes.
             val all = listOf(mainEndpoint) + genreEndpoints
-            val deadline = System.currentTimeMillis() + 65000L
+            CfBypass.prefetchJson(all, ctx, requestHeaders, 15000L)
+            val deadline = System.currentTimeMillis() + 55000L
             for (u in all) {
                 if (System.currentTimeMillis() > deadline) break
                 if (CfBypass.cachedJson(u) != null) continue
                 CfBypass.fetchJson(u, ctx, requestHeaders, 12000L)
-                if (CfBypass.cachedJson(u) == null) {
-                    CfBypass.fetchJson(u, ctx, requestHeaders, 12000L)
-                }
             }
             Log.d(TAG, "getMainPage caché=${all.count { CfBypass.cachedJson(it) != null }}/${all.size}")
         }
@@ -258,7 +258,10 @@ class AnimeonsenProvider : MainAPI() {
             "Referer" to "https://www.animeonsen.xyz/",
             "Accept" to "application/json, text/plain, */*"
         )
-        pluginContext?.let { CfBypass.prefetchJson(listOf(searchUrl), it, searchHeaders) }
+        pluginContext?.let { ctx ->
+            CfBypass.solve(searchUrl, ctx, extraHeaders = mapOf("Authorization" to "Bearer $token"))
+            CfBypass.prefetchJson(listOf(searchUrl), ctx, searchHeaders, 15000L)
+        }
         return try {
             val response = apiText(searchUrl, searchHeaders) ?: return emptyList()
             val res = AppUtils.parseJson<SearchResponseDto>(response)
@@ -290,7 +293,8 @@ class AnimeonsenProvider : MainAPI() {
         val subsUrl = "$apiUrl/subtitles/$contentId/languages"
         val epsUrl = "$apiUrl/content/$contentId/episodes"
         pluginContext?.let { ctx ->
-            CfBypass.prefetchJson(listOf(detailUrl, subsUrl, epsUrl), ctx, requestHeaders)
+            CfBypass.solve(detailUrl, ctx, extraHeaders = mapOf("Authorization" to "Bearer $token"))
+            CfBypass.prefetchJson(listOf(detailUrl, subsUrl, epsUrl), ctx, requestHeaders, 15000L)
         }
 
         val details = try {
@@ -419,6 +423,7 @@ class AnimeonsenProvider : MainAPI() {
 
             val videoEndpoint = "$apiUrl/content/$cleanPath"
             pluginContext?.let { ctx ->
+                CfBypass.solve(videoEndpoint, ctx, extraHeaders = mapOf("Authorization" to "Bearer $token"))
                 CfBypass.prefetchJson(listOf(videoEndpoint), ctx, mapOf(
                     "Authorization" to "Bearer $token",
                     "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
