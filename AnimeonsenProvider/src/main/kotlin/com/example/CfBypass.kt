@@ -46,7 +46,6 @@ object CfBypass {
 
     fun wasChallengeUnresolved(): Boolean = challengeUnresolved
 
-    /** El API devuelve 401 {"error":...} de 66 chars sin token; nunca se debe cachear. */
     private fun isValidApiJson(s: String): Boolean {
         val t = s.trim()
         if (!t.startsWith("{") || !t.endsWith("}")) return false
@@ -116,7 +115,6 @@ object CfBypass {
     private fun cleanUa(wv: WebView): String = wv.settings.userAgentString.orEmpty()
         .ifBlank { "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" }
 
-    /** Trae el JSON de un endpoint con WebView oculto, sin diálogo ni cookie. */
     suspend fun fetchJson(url: String, appCtx: Context, headers: Map<String, String>, waitMs: Long = 20000L): String? {
         resetCacheIfTokenChanged(headers["Authorization"])
         jsonCache[url]?.let { return it }

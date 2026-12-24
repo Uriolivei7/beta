@@ -6575,3 +6575,85 @@ Verificado en vivo: `GET /v4/content/index?start=0&limit=30` sin token → **401
 4. Huella `BUILD v30 cargado - vuelta a v26 + reintento prefetch`, versión **30** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente**: compilar/subir, actualizar `fileSize`, instalar y comprobar home/search/load/loadLinks. Esperado volver al nivel de v26 (`prefetchJson guardados=7 de 7` en el home) y, cuando una ruta falle, ver `prefetchJson intento 1 guardados=0` seguido del intento 2.
+
+### ✅ VERIFICADO v30 en dispositivo (24 Dic 2026)
+Log del usuario: `BUILD v30 cargado`, token 200 en intento 1/3, `prefetchJson intento 1 guardados=7 de 7` en ~3,5 s, `ImageProxy escuchando en 17866`, home con principal (6078 chars) + 6 géneros (8459..79565 chars). `search 'returner'` → `guardados=1 de 1` (541 chars). Múltiples `load` seguidos (`Uglymug, Epicfighter`, `The Dangers in My Heart S2`, `The Seven Deadly Sins`, `A Returner's Magic Should Be Special`, `Jujutsu Kaisen`, `Overlord IV`, `Bungo Stray Dogs 3`, `Sorry About My Little Brothers`) → `guardados=2 de 3`, `Detalles obtenidos`, `Subtitle API OK`, `Load completo`. `loadLinks` → `guardados=1 de 1`, `API OK code=200`, `ExtractorLink` DASH + subtítulos, `Using CronetDataSource`, `Loaded external ASS subtitle with libass`. **Cero 403, cero `Timed out waiting for 120000 ms`, cero `respuesta descartada` para JSON válido.**
+V30 queda como versión estable: no hacer más cambios. Pendiente administrativo: actualizar `fileSize` de `AnimeonsenProvider` en `plugins.json` tras compilar/subir el artefacto. Nota de seguridad: el usuario sigue pegando JWT Bearer completos en los logs; recordar no compartirlos y renovar sesión.
+
+## UniqueStreamProvider — API en 504 del origen (24 Dic 2026, sin cambio de código)
+
+**Síntoma (log del usuario)**: `Error en search: timeout` y `getWithRetry falló tras 2 intentos ... (status=0 body=null error=timeout)` en TODAS las rutas de `https://anime.uniquestream.net/api/v1/*` (`videos/new`, `videos/popular`, `videos/movies`, `browse`, `search`). Home, búsqueda y detalle salen vacíos.
+
+**Verificado en vivo (PC, mismo día)**:
+| Petición | Resultado |
+|---|---|
+| `GET /` (HTML SSR) | **200**, ~200 KB, 4 heroes + `preview-sliders` en `/_payload.json` |
+| `GET /_payload.json?...` | **200** en 1.1 s, 4319 B (4 títulos destacados) |
+| `GET /videos/new`, `/series/NzCTSBgz/Kaiju-No-8` | **200** (shell Nuxt + placeholders `defer-ph`, sin datos de catálogo) |
+| `HEAD /api/v1/videos/new?limit=3` | **405** `allow: GET` (`server: cloudflare`, edge responde) |
+| `GET /api/v1/videos/new?limit=3` (curl, PowerShell, UA Chrome/120 y 146, headers completos) | **timeout 12–25 s, 0 bytes recibidos** |
+| `GET /api/v1/search?query=naruto`, `/api/v1/health`, `api.uniquestream.net/api/v1/...` | **timeout** |
+| **Chromium real (Edge headless CDP)** haciendo `fetch('/api/v1/videos/new?limit=3')` desde la propia página | **HTTP 504**, 61245 ms, `{"title":"Error 504: Gateway time-out","detail":"The origin web server did not respond to Cloudflare within the allowed time"}` |
+
+**Conclusión**: el origen del API de `anime.uniquestream.net` está caído o sobrecargado (504 de Cloudflare al origen), no es bloqueo por fingerprint/UA/headers ni bug del provider. Incluso el navegador real del sitio recibe 504 al pedir los mismos datos, así que la web tampoco puede mostrar catálogo/búsqueda mientras dure. El SSR de la home solo entrega 4 destacados (`preview-sliders`), sin episodios ni streams, por lo que no hay fallback útil para `search`/`load`/`loadLinks`.
+
+**Estado**: sin cambios de código; `UniquestreamProvider` queda en v1 (`build.gradle.kts`). No subir versión ni recompilar por este síntoma. Revisar más tarde: cuando `GET /api/v1/videos/new?limit=3` vuelva a dar 200 con JSON de catálogo, el plugin recuperará home/search/load/loadLinks sin cambios.
+
+## NekoWatch (nekowatch.xyz) — evaluación de factibilidad (24 Dic 2026)
+
+**Veredicto: FACTIBLE** como plugin y buen candidato a reemplazo de AnimeOnsen (sin pelear con Cloudflare desde OkHttp), con la salvedad de que hoy el playback depende de `flixcloud.cc`, mismo backend que ya resuelve `ReanimeProvider`.
+
+### Arquitectura verificada en vivo (PC)
+| Ruta / recurso | Resultado |
+|---|---|
+| `GET /` (SPA React + Supabase) | **200**, 33 KB, sin challenge para `curl`/UA Chrome/146 |
+| Chromium headless (CDP) en `/anime/20` | **403 "Un momento…"** (Cloudflare desafía al navegador headless, **no** a HTTP plano) → ventaja para un plugin OkHttp |
+| `GET /api/home?v=2` | **200**, 108 KB JSON: `hero`, `featured`, `top10`, `trending`, `popular`, `airing`, `topRated`, `seasonal`, `recentlyUpdated`, `rankedRails` (10/10/6/5/1/24/5/24 items), con `id` (AniList), `title`, `description`, `coverImage`, `posterUrl`, `bannerImage`, `averageScore`, `seasonYear`, `genres`, `status` |
+| `GET /api/anime/search?q=naruto` + `X-Requested-With: NekoWatch` | **200**, JSON `{items:[...]}` (sin ese header → 403) |
+| `GET /api/anime/episodes/<slugs>/<anilistId>?map=false` + `X-Requested-With: NekoWatch` | **200**, p. ej. `origin/reanime/animegg/strm-cx/anikoto/zoko/lunarx/20` → 358 KB con `{animegg:{episodes:{sub:[220],dub:[218]}}, lunarx:{sub:[220]}, reanime:{sub:[220],dub:[220]}, anikoto:{...}}`, cada episodio con `id`, `number`, `title`, `image`, `filler`, `duration`, audio sub/dub |
+| `GET /api/anime/watch/lunarx/20/sub/lunarx-1?embed=1` + `X-Neko-Provider-Purpose: manual` | **200** `{"anilistId":20,"episode":1,"audio":"sub","streams":[{"kind":"embed","url":"https://flixcloud.cc/e/bo2qdw3m3kjf?v=2"}]}` |
+| `GET https://flixcloud.cc/e/bo2qdw3m3kjf?v=2` | **200**, 21 KB, estado SvelteKit con `obfuscation_seed`/`w_payload` → **exactamente el flujo WASM+AES+ASS de ReanimeProvider** |
+| `GET /.well-known/search?q=naruto` | **200**, Markdown con resultados `/anime/<id>` (búsqueda alternativa) |
+| `GET /api/anime/watch/animegg/20/sub/animegg-1` (y reanime/anikoto) | **403 `{"error":"embed_only"}`** |
+
+### Limitación clave del sitio hoy
+`adaptive-playback-D7CioI1y.js` fija `const M=C("embed_only")` en el código del frontend: el sitio está en **modo embed_only**, por lo que los servidores `origin`, `reanime`, `animegg`, `anikoto`, `zoko`, `strmcx` no sirven streams directos (403 `embed_only`) y solo se permite `lunarx` → `flixcloud.cc/e/...` (con `X-Neko-Provider-Purpose: manual` y `?embed=1`). No hay que portar los ~18 proveedores del bundle (muchos con `playback:!1` o `manualOnly`, incluido `animeonsen` como `apiOnly`): el flujo útil es catálogo/episodios propios + embed flixcloud resuelto con la lógica de Reanime.
+
+### Implementación propuesta (si el usuario la aprueba)
+- `mainUrl = "https://nekowatch.xyz"`, headers `X-Requested-With: NekoWatch`, `Accept: application/json` en todas las llamadas `/api/...`.
+- `getMainPage`: `/api/home?v=2`, una fila por sección; `id` AniList como URL absoluta `$mainUrl/anime/$id` (regla Donghualife v6).
+- `search`: `/api/anime/search?q=` (fallback `/.well-known/search?q=`).
+- `load`: `$mainUrl/anime/$id` → `GET /api/anime/episodes/lunarx/$id?map=false` (o todos los slugs) → `newTvSeriesLoadResponse(TvType.TvSeries)` con `posterUrl`/`backgroundPosterUrl` y episodios con `posterUrl` de `image`.
+- `loadLinks`: `/api/anime/watch/lunarx/$id/$audio/lunarx-$ep?embed=1` + `X-Neko-Provider-Purpose: manual` → URL `flixcloud.cc/e/{hash}?v=N` → resolver con el mismo cadena de `ReanimeProvider` (WASM/AES + `x-tracking` + ASS→VTT con `{anN}`/cue settings + Referer `https://flixcloud.cc/`).
+- Sin CloudflareKiller ni WebView: HTTP plano con los headers correctos pasa; no requiere secretos ni login.
+- Riesgo: dependencia de `flixcloud.cc` (si cae, cae Reanime también) y que NekoWatch cambie el modo `embed_only`.
+
+**Estado**: solo evaluación; **no se creó el módulo ni se tocó código**. Pendiente decisión del usuario.
+
+## NekowatchProvider — Plugin nuevo (24 Dic 2026 v1)
+
+**Origen**: evaluación de `https://nekowatch.xyz/` como reemplazo de AnimeOnsen (sin pelear con Cloudflare desde OkHttp); ver sección de factibilidad arriba.
+
+### Arquitectura implementada
+- `mainUrl = "https://nekowatch.xyz"`, `name = "NekoWatch"`, `language = "en"`, `tvTypes = Anime + AnimeMovie`.
+- Headers `$mainUrl/api/*`: `X-Requested-With: NekoWatch`, `Accept: application/json`, UA Chrome/146, Origin/Referer del sitio (sin ese header el API da 403).
+- `getMainPage`: `GET /api/home?v=2` → filas `hero`, `featured`, `top10`, `trending`, `popular`, `airing`, `topRated`, `seasonal`, `recentlyUpdated` y `rankedRails` (`anime`/`movie`/`genre` con `items[]`). URLs absolutas `$mainUrl/anime/{id}` (regla Donghualife v6), póssters relativos resueltos contra `mainUrl`.
+- `search`: `GET /api/anime/search?q=`; si falla o vuelve vacío, fallback a `/.well-known/search?q=` parseando los JSON-LD (`@type`/`name`/`url`/`image`).
+- `load`: `GET /api/anime/episodes/lunarx/{id}?map=false` (sub + dub deduplicados por número, con `image` de episodio y `data` JSON `{"aid","n","e","audio"}`) + metadatos de `https://graphql.anilist.co` (título, descripción, cover extraLarge, banner, score, año, estado, géneros). `newTvSeriesLoadResponse(TvType.Anime)`.
+- `loadLinks`: `GET /api/anime/watch/{epId}?embed=1` con `X-Neko-Provider-Purpose: manual` → `streams[].url` (`https://flixcloud.cc/e/{hash}?v=N`) → **`resolveFlix()` portado íntegro de `ReanimeProvider`** (MiniWasm, PBKDF2, AES-CBC, `x-tracking` implícito, `activePks`, ASS→VTT y headers). Emite `source = name` para que `getVideoInterceptor` decodifique playlists Base64/XOR y segmentos PNG/WEBP XOR, y subtítulos ASS con `Referer: https://flixcloud.cc/`.
+- Sin CloudflareKiller, WebView ni secretos: HTTP plano con los headers correctos pasa (el challenge solo apareció en Chromium headless CDP).
+
+### Archivos
+- `NekowatchProvider/build.gradle.kts` (v1)
+- `NekowatchProvider/src/main/AndroidManifest.xml`
+- `NekowatchProvider/src/main/kotlin/com/example/NekowatchPlugin.kt` (huella `BUILD v1 cargado - API propia + flixcloud`)
+- `NekowatchProvider/src/main/kotlin/com/example/NekowatchProvider.kt` (790 líneas: API NekoWatch + cadena flixcloud de Reanime)
+- `plugins.json`: entrada `NekoWatch`/`NekowatchProvider` v1 (`fileSize: 0` pendiente; 91 entradas, JSON válido)
+
+### Verificación offline
+- Compilación Kotlin aislada (jvm-target 11, classpath del repo): **0 errores**.
+- Cobertura `lunarx` verificada en vivo: Naruto 220 eps, One Piece 1184, Attack on Titan 25, Death Note 37, Frieren 26; watch de Naruto 1x1 → `flixcloud.cc/e/bo2qdw3m3kjf?v=2` (200), One Piece 1x1 → `flixcloud.cc/e/t1l0mvvm0a03?v=2` (200).
+- **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NekowatchProvider:make --console=plain -q`.
+
+### Pendiente en dispositivo
+- Compilar, subir `.cs3`, actualizar `fileSize` en `plugins.json`, instalar y probar home/search/detalle/reproducción con subtítulos ASS. Logs: `adb logcat -s NekoWatch:V` → `getMainPage -> N filas`, `load ... eps`, `loadLinks ep N (sub): master=...`, `... subs emitidos`. Si `loadLinks` falla, compartir líneas `NekoWatch` (sin tokens Bearer).

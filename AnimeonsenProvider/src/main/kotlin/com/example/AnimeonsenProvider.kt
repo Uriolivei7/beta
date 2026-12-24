@@ -135,7 +135,6 @@ class AnimeonsenProvider : MainAPI() {
             "grant_type":"client_credentials"
         }""".trimIndent()
 
-        // El auth devuelve 502/timeout transitorio: hasta 3 intentos con backoff corto.
         for (attempt in 1..3) {
             try {
                 Log.d(TAG, "Logs: Solicitando nuevo token a auth.animeonsen.xyz... (intento $attempt/3)")
