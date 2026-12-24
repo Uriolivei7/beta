@@ -117,7 +117,7 @@ object CfBypass {
         .ifBlank { "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" }
 
     /** Trae el JSON de un endpoint con WebView oculto, sin diálogo ni cookie. */
-    suspend fun fetchJson(url: String, appCtx: Context, headers: Map<String, String>, waitMs: Long = 20000L): String? {
+    suspend fun fetchJson(url: String, appCtx: Context, headers: Map<String, String>, waitMs: Long = 12000L): String? {
         resetCacheIfTokenChanged(headers["Authorization"])
         jsonCache[url]?.let { return it }
         jsonMutex.lock()

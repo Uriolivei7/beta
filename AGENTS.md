@@ -6543,3 +6543,15 @@ Verificado en vivo: `GET /v4/content/index?start=0&limit=30` sin token → **401
 3. Huella `BUILD v27 cargado - prefetch progresivo por URL`, versión **27** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente**: compilar/subir, actualizar `fileSize`, instalar y abrir títulos que antes fallaban (`lfoEwtiZA56dL8OR`). Esperado: `prefetchJson guardados=2 de 3` o `3 de 3`, `Detalles obtenidos` y episodios, sin `timeout sin mapa`.
+
+## AnimeonsenProvider v28 — fetchJson individual en vez de prefetch masivo (24 Dic 2026)
+**Log del usuario (v27)**: `prefetchJson sin resultados (7 urls)` (0/7) al arrancar, mientras que en el mismo log `Logs: usando JSON del WebView para .../content/index (6082 chars)` (del `fetchJson` individual vía diálogo) **sí** traía JSON válido. Géneros y search volvieron a 403 / `Timed out waiting for 120000 ms`.
+
+**Causa**: `prefetchJson` abre **un solo WebView para 7 URLs a la vez**; si el challenge golpea esa navegación, no se obtiene ninguna respuesta (0/7). El `fetchJson` de **una URL por WebView** es el camino que sí pasa el challenge de forma consistente en el dispositivo.
+
+**Fix v28**:
+1. `getMainPage` deja de usar `prefetchJson` y llama a `CfBypass.fetchJson(url, ctx, requestHeaders, 12000L)` **por URL** (serializado por `jsonMutex`, con **1 reintento** si falla), presupuesto total 65 s para no chocar con el kill de 120 s. Log `getMainPage caché=N/7`.
+2. `fetchJson` timeout por defecto 20 s → **12 s** (ayuda también a no agotar 120 s en los géneros de `load()`).
+3. Huella `BUILD v28 cargado - fetchJson individual con reintento`, versión **28** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente**: compilar/subir, actualizar `fileSize`, instalar y abrir home. Esperado: `getMainPage caché=7/7` (o al menos el principal + varios géneros) y filas visibles a la primera, sin `prefetchJson sin resultados`.

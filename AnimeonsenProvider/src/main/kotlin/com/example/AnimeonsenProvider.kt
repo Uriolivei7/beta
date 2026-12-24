@@ -189,8 +189,21 @@ class AnimeonsenProvider : MainAPI() {
         val genreEndpoints = if (page == 1)
             homeGenres.map { (_, slug) -> "$apiUrl/content/index/genre/$slug?start=0&limit=20" }
         else emptyList()
-        pluginContext?.let { ctx ->
-            CfBypass.prefetchJson(listOf(mainEndpoint) + genreEndpoints, ctx, requestHeaders)
+        val ctx = pluginContext
+        if (ctx != null) {
+            // fetchJson individual: es el que pasa el challenge en el dispositivo;
+            // el prefetch masivo de 7 URLs falla aunque una sola sea desafiada.
+            val all = listOf(mainEndpoint) + genreEndpoints
+            val deadline = System.currentTimeMillis() + 65000L
+            for (u in all) {
+                if (System.currentTimeMillis() > deadline) break
+                if (CfBypass.cachedJson(u) != null) continue
+                CfBypass.fetchJson(u, ctx, requestHeaders, 12000L)
+                if (CfBypass.cachedJson(u) == null) {
+                    CfBypass.fetchJson(u, ctx, requestHeaders, 12000L)
+                }
+            }
+            Log.d(TAG, "getMainPage caché=${all.count { CfBypass.cachedJson(it) != null }}/${all.size}")
         }
 
         try {
