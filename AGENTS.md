@@ -6657,3 +6657,43 @@ V30 queda como versión estable: no hacer más cambios. Pendiente administrativo
 
 ### Pendiente en dispositivo
 - Compilar, subir `.cs3`, actualizar `fileSize` en `plugins.json`, instalar y probar home/search/detalle/reproducción con subtítulos ASS. Logs: `adb logcat -s NekoWatch:V` → `getMainPage -> N filas`, `load ... eps`, `loadLinks ep N (sub): master=...`, `... subs emitidos`. Si `loadLinks` falla, compartir líneas `NekoWatch` (sin tokens Bearer).
+
+### NekowatchProvider v2 — título y póster desde API NekoWatch (24 Dic 2026)
+**Log del usuario (v1 instalada)**: flujo principal OK — `BUILD v1 cargado`, `search 'overg' -> API 2`, `load 212888`: 12 eps, `loadLinks ep 6 (sub): master=https://fetch8.flixcloud.cc/.../master.m3u8`, `26 subs emitidos`, `Using OkHttpDataSource` (interceptor activo), `getMainPage -> 8 filas, 119 títulos`. Dos síntomas: `load 212888 'Anime 212888'` (título genérico) y **póster vacío en el detalle**.
+
+**Causa raíz**: `fetchAniListMeta()` (POST a `graphql.anilist.co`) devolvió null en el dispositivo (desde PC da 200), y el título/póster del `load()` dependían exclusivamente de ese `meta`. El API de NekoWatch sí entrega `title`, `coverImage`, `posterUrl`, `bannerImage`, `averageScore`, `seasonYear`, `status`, `genres` en `/api/home?v=2` y `/api/anime/search?q=`.
+
+**Fix v2**:
+1. `metaCache` (`ConcurrentHashMap<Int, JSONObject>`) poblado por `nwItemToCard()` en **home y search**, más `loadHomeMeta()` (carga `/api/home?v=2` una vez si el ID no estaba en caché).
+2. AniList pasa a ser **respaldo** y usa GET (`params = query/variables`) en vez de POST, normalizado a las mismas claves de NekoWatch.
+3. Último respaldo: `/api/anime/episodes/lunarx/$id?map=true` → `mappings.title` (sin póster, pero título correcto).
+4. Log `load $id '$title' [cache|anilist|mappings]: N eps poster=... banner=...`.
+
+**Audio (sin fix de código)**: Overgeared (212888) sí tiene 12 episodios **sub y 12 dub** en los proveedores `animegg`, `reanime` y `anikoto` del API, pero el sitio fijó `const M=C("embed_only")` y `/api/anime/watch/animegg/212888/dub/animegg-6?embed=1` devuelve `403 {"error":"embed_only"}`. Solo `lunarx` → `flixcloud.cc/e/...` está permitido. No se emiten episodios dub que no tienen fuente reproducible (evita links muertos). Para recuperar el dub hace falta que NekoWatch desactive `embed_only` en su servidor.
+
+**Estado**: versiones a **2** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente). Huella `BUILD v2 cargado - metadatos desde API NekoWatch`. Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NekowatchProvider:make --console=plain -q`.
+Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Overgeared desde búsqueda → esperado `load 212888 'Overgeared' [cache]: 12 eps poster=true`, detalle con póster y reproducción con 26 subs ASS.
+
+### NekowatchProvider v3 — STRM.CX: 15 pistas de audio + subtítulos ASS (24 Dic 2026)
+**Hallazgo del usuario (curl de DevTools)**: el audio variado de NekoWatch viene del proveedor **`strm.cx` (STRM.CX / Koneko)**, no de flixcloud. El master de `jadesunfrost.stormsolar.top` trae **15 pistas `#EXT-X-MEDIA:TYPE=AUDIO`**: Japanese (ja, default), English, Arabic, French, German, Hindi, Italian, Polish, Portuguese (Brazil), **Spanish (Latin America) es-419**, **Spanish (Spain) es-ES**, Filipino, Tamil, Telugu, Thai; 2 variantes de video (1080p/480p) y 37 pistas `.jpeg` que en realidad son **ASS reales** (Aegisub, `[Script Info]`). Exige `Origin: https://strm.cx` + `Referer: https://strm.cx/`.
+
+**Flujo verificado en vivo**:
+1. `GET https://nekowatch.xyz/api/anime/watch/strm-cx/{anilistId}/{sub|dub}/strm-cx-{ep}?embed=1` con `X-Neko-Provider-Purpose: manual` → 200 `{"streams":[{"url":"https://strm.cx/stream/anilist/{id}/{ep}/{ssub|hsub|sub}?accent=ffffff","kind":"embed"}]}` (funciona para Overgeared 212888 EP6 y Naruto 20 EP1; **no** está bloqueado por `embed_only`).
+2. `GET https://strm.cx/stream/anilist/...` con UA Chrome/159 + Origin/Referer strm.cx → HTML con `<script type="application/json" id="strmcx-stream">{"src":"https://<cdn>.top/m/....m3u8","tracks":[{"file":"https://<cdn>.top/a/<hash>.jpeg","label":"Spanish (Latin America)","lang":"sp","kind":"subtitles"}...]}`.
+3. El `src` del master puede venir **codificado como códigos decimales ASCII separados por coma** (`35,69,88,...` = `#EXTM3U`, ej. `jadesunfrost.stormsolar.top`) o ya en texto `#EXTM3U` (ej. `coralarch.coastowl.top`, Naruto). El host CDN **es rotativo** (`stormsolar.top`, `coastowl.top`, etc.).
+4. Variantes/playlists de audio: texto `#EXTM3U` normal, segmentos `.jpg` con `Content-Type: image/jpeg` que en realidad son **MPEG-TS (sync `0x47`)** (p.ej. 1.43 MB, cabecera `47 40 11 10 ...`).
+5. `tracks[].file` (extensión `.jpeg`, `Content-Type: application/octet-stream`) → **ASS real** (`[Script Info] ... ScriptType: v4.00`).
+
+**Implementación v3 (`NekowatchProvider.kt`)**:
+- `resolveStrmCx(aid, num, audio)`: llama al watch strm-cx, abre el player `strm.cx`, lee el JSON `#strmcx-stream`, decodifica el master (`decodeDecimalPlaylist`), cuenta audios y filtra subtítulos `Forced`/`SDH`.
+- `loadLinks`: emite **ambos** proveedores:
+  1. `NekoWatch [STRM.CX N audios]` (master strm.cx, `referer=https://strm.cx/`, `headers=strmHeaders`, P1080) → 15 pistas de audio seleccionables en el reproductor.
+  2. `NekoWatch [FlixCloud]` (master flixcloud ya verificado con 26 subs).
+  Subtítulos deduplicados por label: los de strm.cx se sirven vía URL falsa `$mainUrl/__nwsub/{n}.ass` (cache `subCache` + `subCounter`) y los de flixcloud directos con `Referer: https://flixcloud.cc/`.
+- `getVideoInterceptor(extractorLink)`: detecta flujo strm por `referer == https://strm.cx/` (`isStrm`):
+  - `__nwsub/{n}.ass` → fetch OkHttp sincrónico del ASS original con `strmHeaders` y responde `text/plain; charset=utf-8`.
+  - Flujo strm: inyecta `strmHeaders` (UA Chrome/159, Origin/Referer strm.cx) a **todas** las peticiones (cualquier host CDN, no solo `stormsolar.top`); si `.m3u8` y el body es decimal → decodifica y sirve `application/vnd.apple.mpegurl`; si `.jpg`/`.jpeg` y el byte 0 es `0x47` → sirve con `Content-Type: video/MP2T`.
+  - Se conserva intacta la rama flixcloud (playlists Base64/XOR `activePks` + segmentos PNG/WEBP XOR).
+
+**Estado**: versiones a **3** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente). Huella `BUILD v3 cargado - STRM.CX 15 audios + ASS`. Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NekowatchProvider:make --console=plain -q`.
+Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Overgeared EP6 → deben salir 2 links (`NekoWatch [STRM.CX 15 audios]` y `NekoWatch [FlixCloud]`) + subtítulos ASS; reproducir el STRM.CX y elegir `Spanish (Latin America)` en el botón de pistas. Logs: `adb logcat -s NekoWatch:V` → `strm-cx ep 6 (sub): 15 audios, N subs ASS`, `interceptor strm master decodificado len=...`, y en el player `Using OkHttpDataSource`.

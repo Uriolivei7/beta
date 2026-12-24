@@ -12,6 +12,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
@@ -22,6 +23,36 @@ class NekowatchProvider : MainAPI() {
         private const val MAIN_URL = "https://nekowatch.xyz"
         private const val FLIX_BASE = "https://flixcloud.cc"
         private const val FLIX_REFERER = "https://flixcloud.cc/"
+
+        private const val STRM_ORIGIN = "https://strm.cx"
+        private const val STRM_REFERER = "https://strm.cx/"
+        private val strmHeaders = mapOf(
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "Accept" to "*/*",
+            "Origin" to STRM_ORIGIN,
+            "Referer" to STRM_REFERER,
+        )
+        private val subCache = ConcurrentHashMap<Int, String>()
+        private val subCounter = java.util.concurrent.atomic.AtomicInteger(0)
+        private val metaCache = ConcurrentHashMap<Int, JSONObject>()
+        @Volatile private var homeMetaLoaded = false
+
+        private fun decodeDecimalPlaylist(text: String): String? {
+            val t = text.trim()
+            if (!Regex("""^\d+(,\d+)+$""").matches(t)) return null
+            return try {
+                val bytes = ByteArray(t.count { it == ',' } + 1)
+                var n = 0
+                for (part in t.split(',')) {
+                    val v = part.toIntOrNull() ?: return null
+                    if (v !in 0..255) return null
+                    bytes[n++] = v.toByte()
+                }
+                String(bytes, 0, n, Charsets.UTF_8).takeIf { it.startsWith("#EXTM3U") }
+            } catch (_: Exception) {
+                null
+            }
+        }
 
         private val browserHeaders = mapOf(
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
@@ -302,6 +333,7 @@ class NekowatchProvider : MainAPI() {
     private fun nwItemToCard(o: JSONObject): SearchResponse? {
         val id = o.optInt("id", 0).takeIf { it > 0 } ?: return null
         val title = o.optString("title").trim().takeIf { it.isNotBlank() } ?: return null
+        metaCache[id] = o
         val poster = artUrl(o.optString("posterUrl").ifBlank { o.optString("coverImage") })
         val year = o.optInt("seasonYear", 0).takeIf { it > 0 }
         val score = o.optInt("averageScore", 0).takeIf { it > 0 }
@@ -420,17 +452,58 @@ class NekowatchProvider : MainAPI() {
         return results.distinctBy { it.url }
     }
 
+    private fun normalizeAniList(o: JSONObject): JSONObject {
+        val t = o.optJSONObject("title")
+        val cover = o.optJSONObject("coverImage")
+        val title = listOf("english", "romaji", "native")
+            .mapNotNull { t?.optString(it)?.trim()?.takeIf { s -> s.isNotBlank() } }
+            .firstOrNull() ?: ""
+        return JSONObject().apply {
+            put("title", title)
+            put("posterUrl", cover?.optString("extraLarge")?.takeIf { it.isNotBlank() }
+                ?: cover?.optString("large") ?: "")
+            put("bannerImage", o.optString("bannerImage"))
+            put("description", o.optString("description"))
+            put("averageScore", o.optInt("averageScore", 0))
+            put("seasonYear", o.optInt("seasonYear", 0))
+            put("genres", o.optJSONArray("genres") ?: JSONArray())
+            put("status", o.optString("status"))
+        }
+    }
+
+    private suspend fun loadHomeMeta() {
+        if (homeMetaLoaded) return
+        homeMetaLoaded = true
+        try {
+            val json = JSONObject(app.get("$mainUrl/api/home?v=2", headers = nwHeaders, timeout = 25L).text)
+            fun store(arr: JSONArray?) {
+                if (arr == null) return
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optInt("id", 0)
+                    if (id > 0 && !metaCache.containsKey(id)) metaCache[id] = o
+                }
+            }
+            for (k in json.keys()) store(json.optJSONArray(k))
+            val rails = json.optJSONObject("rankedRails")
+            if (rails != null) for (k in rails.keys()) store(rails.optJSONObject(k)?.optJSONArray("items"))
+            Log.d("NekoWatch", "loadHomeMeta -> ${metaCache.size} metadatos")
+        } catch (e: Exception) {
+            Log.w("NekoWatch", "loadHomeMeta fallo: ${e.message}")
+        }
+    }
+
     private suspend fun fetchAniListMeta(id: Int): JSONObject? {
         return try {
-            val body = """{"query":"query (\$id: Int) { Media(id: \$id, type: ANIME) { id title { english romaji native } description(asHtml: false) coverImage { extraLarge large } bannerImage averageScore seasonYear status genres format } }","variables":{"id":$id}}"""
-            val resp = app.post(
+            val q = "query (\$id: Int) { Media(id: \$id, type: ANIME) { id title { english romaji native } description(asHtml: false) coverImage { extraLarge large } bannerImage averageScore seasonYear status genres format } }"
+            val resp = app.get(
                 "https://graphql.anilist.co",
-                headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
-                requestBody = body.toRequestBody("application/json".toMediaTypeOrNull()),
-                timeout = 20L
+                headers = mapOf("Accept" to "application/json"),
+                params = mapOf("query" to q, "variables" to """{"id":$id}"""),
+                timeout = 15L
             )
-            val data = JSONObject(resp.text).optJSONObject("data") ?: return null
-            data.optJSONObject("Media")
+            val media = JSONObject(resp.text).optJSONObject("data")?.optJSONObject("Media") ?: return null
+            normalizeAniList(media)
         } catch (e: Exception) {
             Log.w("NekoWatch", "AniList meta $id fallo: ${e.message}")
             null
@@ -441,65 +514,86 @@ class NekowatchProvider : MainAPI() {
         val id = Regex("""/anime/(\d+)""").find(url)?.groupValues?.get(1)?.toIntOrNull()
             ?: url.toIntOrNull()
             ?: return null
-        val meta = fetchAniListMeta(id)
-        val title = meta?.optJSONObject("title")?.let { t ->
-            listOf("english", "romaji", "native")
-                .mapNotNull { t.optString(it).trim().takeIf { s -> s.isNotBlank() } }
-                .firstOrNull()
-        } ?: "Anime $id"
 
-        val epsUrl = "$mainUrl/api/anime/episodes/lunarx/$id?map=false"
-        val episodes = mutableListOf<Episode>()
-        try {
-            val json = JSONObject(app.get(epsUrl, headers = nwHeaders, timeout = 30L).text)
-            val lunarx = json.optJSONObject("lunarx")
-            val epGroups = lunarx?.optJSONObject("episodes")
-            val seen = mutableSetOf<Int>()
-            for (audio in listOf("sub", "dub")) {
-                val arr = epGroups?.optJSONArray(audio) ?: continue
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val num = o.optInt("number", 0).takeIf { it > 0 } ?: continue
-                    val epId = o.optString("id").trim()
-                    if (epId.isBlank() || !seen.add(num)) continue
-                    val data = JSONObject().apply {
-                        put("aid", id)
-                        put("n", num)
-                        put("e", epId)
-                        put("audio", audio)
-                    }.toString()
-                    val rawTitle = o.optString("title").trim()
-                    val cleanTitle = rawTitle.replace(Regex("""^\d+[.\-–]\s*"""), "").trim()
-                    episodes.add(newEpisode(data) {
-                        this.name = cleanTitle.ifBlank { "Episodio $num" }
-                        this.episode = num
-                        this.season = 1
-                        this.posterUrl = o.optString("image").takeIf { it.startsWith("http") }
-                    })
-                }
-            }
+        val epsUrl = "$mainUrl/api/anime/episodes/lunarx/$id?map=true"
+        val epsJson = try {
+            JSONObject(app.get(epsUrl, headers = nwHeaders, timeout = 30L).text)
         } catch (e: Exception) {
             Log.e("NekoWatch", "load episodios $id fallo: ${e.message}")
+            return null
+        }
+        val episodes = mutableListOf<Episode>()
+        val epGroups = epsJson.optJSONObject("lunarx")?.optJSONObject("episodes")
+        val seen = mutableSetOf<Int>()
+        for (audio in listOf("sub", "dub")) {
+            val arr = epGroups?.optJSONArray(audio) ?: continue
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val num = o.optInt("number", 0).takeIf { it > 0 } ?: continue
+                val epId = o.optString("id").trim()
+                if (epId.isBlank() || !seen.add(num)) continue
+                val data = JSONObject().apply {
+                    put("aid", id)
+                    put("n", num)
+                    put("e", epId)
+                    put("audio", audio)
+                }.toString()
+                val rawTitle = o.optString("title").trim()
+                val cleanTitle = rawTitle.replace(Regex("""^\d+[.\-–]\s*"""), "").trim()
+                episodes.add(newEpisode(data) {
+                    this.name = cleanTitle.ifBlank { "Episodio $num" }
+                    this.episode = num
+                    this.season = 1
+                    this.posterUrl = o.optString("image").takeIf { it.startsWith("http") }
+                })
+            }
         }
         if (episodes.isEmpty()) {
             Log.w("NekoWatch", "load $id: sin episodios lunarx")
             return null
         }
         episodes.sortBy { it.episode }
-        Log.d("NekoWatch", "load $id '$title': ${episodes.size} eps")
 
-        val cover = meta?.optJSONObject("coverImage")
-        return newTvSeriesLoadResponse(title, "$mainUrl/anime/$id", TvType.Anime, episodes) {
-            this.posterUrl = cover?.optString("extraLarge")?.ifBlank { cover.optString("large") }
-            this.backgroundPosterUrl = meta?.optString("bannerImage")?.takeIf { it.startsWith("http") }
-            this.plot = meta?.optString("description")?.trim()?.takeIf { it.isNotBlank() }
-            this.tags = meta?.optJSONArray("genres")?.let { arr ->
-                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+        var meta = metaCache[id]
+        var metaSrc = "cache"
+        if (meta == null) {
+            loadHomeMeta()
+            meta = metaCache[id]
+            if (meta == null) {
+                meta = fetchAniListMeta(id)
+                metaSrc = "anilist"
             }
+        }
+        if (meta == null) {
+            val mappings = epsJson.optJSONObject("mappings")
+            if (mappings != null) {
+                meta = JSONObject().apply { put("title", mappings.optString("title")) }
+                metaSrc = "mappings"
+            }
+        }
+        val title = meta?.optString("title")?.trim()?.takeIf { it.isNotBlank() } ?: "Anime $id"
+        val posterRaw = listOfNotNull(
+            meta?.optString("posterUrl"),
+            meta?.optString("coverImage"),
+            meta?.optJSONObject("coverImage")?.optString("extraLarge"),
+            meta?.optJSONObject("coverImage")?.optString("large")
+        ).firstOrNull { it.isNotBlank() }
+        val poster = artUrl(posterRaw)
+        val banner = artUrl(meta?.optString("bannerImage"))
+        val genres = meta?.optJSONArray("genres")?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+        } ?: meta?.optString("genres")?.split(Regex("""[,\s]+"""))?.filter { it.isNotBlank() }
+        Log.d("NekoWatch", "load $id '$title' [$metaSrc]: ${episodes.size} eps poster=${poster != null} banner=${banner != null}")
+
+        return newTvSeriesLoadResponse(title, "$mainUrl/anime/$id", TvType.Anime, episodes) {
+            this.posterUrl = poster
+            this.backgroundPosterUrl = banner
+            this.plot = meta?.optString("description")?.trim()?.takeIf { it.isNotBlank() }
+            this.tags = genres?.takeIf { it.isNotEmpty() }
             this.year = meta?.optInt("seasonYear", 0)?.takeIf { it > 0 }
             this.score = meta?.optInt("averageScore", 0)?.takeIf { it > 0 }
                 ?.let { Score.from10(it / 10.0) }
-            this.showStatus = when (meta?.optString("status")) {
+            this.showStatus = when (meta?.optString("status")?.uppercase()) {
                 "RELEASING" -> ShowStatus.Ongoing
                 "FINISHED" -> ShowStatus.Completed
                 else -> null
@@ -613,6 +707,55 @@ class NekowatchProvider : MainAPI() {
         return null
     }
 
+    private data class StrmResolve(val masterUrl: String, val subtitles: List<Pair<String, String>>)
+
+    private suspend fun resolveStrmCx(aid: Int, num: Int, audio: String): StrmResolve? {
+        return try {
+            val watchUrl = "$mainUrl/api/anime/watch/strm-cx/$aid/$audio/strm-cx-$num?embed=1"
+            val resp = app.get(
+                watchUrl,
+                headers = nwHeaders + ("X-Neko-Provider-Purpose" to "manual"),
+                timeout = 20L
+            )
+            if (resp.code !in 200..299) {
+                Log.w("NekoWatch", "strm-cx watch HTTP=${resp.code} ep=$num")
+                return null
+            }
+            val arr = JSONObject(resp.text).optJSONArray("streams") ?: return null
+            val playerUrl = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("url") }
+                .firstOrNull { it.startsWith("https://strm.cx/stream/") } ?: return null
+            val html = app.get(playerUrl, headers = strmHeaders, timeout = 20L).text
+            val jsonStr = Regex(
+                """<script type="application/json" id="strmcx-stream">(.*?)</script>""",
+                RegexOption.DOT_MATCHES_ALL
+            ).find(html)?.groupValues?.get(1) ?: return null
+            val data = JSONObject(jsonStr)
+            val masterUrl = data.optString("src").trim()
+            val masterText = decodeDecimalPlaylist(masterUrl) ?: masterUrl
+            if (!masterText.startsWith("#EXTM3U")) {
+                Log.w("NekoWatch", "strm-cx master no decodificado ep=$num")
+                return null
+            }
+            val tracks = data.optJSONArray("tracks")
+            val subs = mutableListOf<Pair<String, String>>()
+            if (tracks != null) for (i in 0 until tracks.length()) {
+                val tr = tracks.optJSONObject(i) ?: continue
+                if (!tr.optString("kind").equals("subtitles", true)) continue
+                val u = tr.optString("file").trim()
+                if (!u.startsWith("http")) continue
+                val label = tr.optString("label").ifBlank { "Sub $i" }
+                if (label.contains("Forced", true) || label.contains("SDH", true)) continue
+                subs.add(label to u)
+            }
+            val audios = masterText.lines().count { it.startsWith("#EXT-X-MEDIA:TYPE=AUDIO") }
+            Log.d("NekoWatch", "strm-cx ep $num ($audio): $audios audios, ${subs.size} subs ASS")
+            StrmResolve(masterUrl, subs)
+        } catch (e: Exception) {
+            Log.w("NekoWatch", "strm-cx ep $num fallo: ${e.message}")
+            null
+        }
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -628,62 +771,78 @@ class NekowatchProvider : MainAPI() {
         val aid = obj.optInt("aid", 0)
         val num = obj.optInt("n", 0)
         val audio = obj.optString("audio").ifBlank { "sub" }
-        var epId = obj.optString("e").trim()
         if (aid <= 0 || num <= 0) return false
-        if (epId.isBlank()) epId = "watch/lunarx/$aid/$audio/lunarx-$num"
 
-        return try {
-            val watchUrl = "$mainUrl/api/anime/$epId?embed=1"
-            val headers = nwHeaders + ("X-Neko-Provider-Purpose" to "manual")
-            val resp = app.get(watchUrl, headers = headers, timeout = 25L)
-            if (resp.code !in 200..299) {
-                Log.w("NekoWatch", "loadLinks watch HTTP=${resp.code} ep=$num")
-                return false
-            }
-            val streams = JSONObject(resp.text).optJSONArray("streams")
-            if (streams == null || streams.length() == 0) {
-                Log.w("NekoWatch", "loadLinks ep $num: sin streams")
-                return false
-            }
-            var emitted = false
-            val emittedSubs = mutableSetOf<String>()
-            for (i in 0 until streams.length()) {
-                val s = streams.optJSONObject(i) ?: continue
-                val embed = s.optString("url").trim()
-                if (!embed.contains("flixcloud.cc/e/")) continue
-                val resolved = resolveFlix(embed) ?: continue
-                Log.d("NekoWatch", "loadLinks ep $num ($audio): master=${resolved.masterUrl.substringBefore("?")}")
-                callback(newExtractorLink(name, "NekoWatch", resolved.masterUrl, ExtractorLinkType.M3U8) {
-                    this.referer = FLIX_REFERER
-                    this.headers = browserHeaders + mapOf(
-                        "Referer" to FLIX_REFERER,
-                        "Origin" to FLIX_BASE,
-                        "Accept" to "*/*",
-                    )
-                    this.quality = Qualities.P1080.value
-                })
-                for ((lang, subUrl) in resolved.subtitles) {
-                    if (!emittedSubs.add(subUrl)) continue
-                    val ext = subUrl.substringAfterLast(".", "").substringBefore("?").uppercase()
-                        .takeIf { it in listOf("ASS", "SSA", "SRT", "VTT") }
-                    val subName = if (ext != null) "$lang ($ext)" else lang
-                    subtitleCallback(newSubtitleFile(subName, subUrl) {
-                        this.headers = mapOf(
-                            "Referer" to FLIX_REFERER,
-                            "User-Agent" to (browserHeaders["User-Agent"] ?: "")
-                        )
-                    })
-                }
-                emitted = true
-                Log.d("NekoWatch", "loadLinks ep $num: ${resolved.subtitles.size} subs emitidos")
-                break
-            }
-            if (!emitted) Log.w("NekoWatch", "loadLinks ep $num: ningún embed flixcloud resolvió")
-            emitted
+        val strm = resolveStrmCx(aid, num, audio)
+        val flixEmbed = try {
+            val epId = "watch/lunarx/$aid/$audio/lunarx-$num"
+            val resp = app.get(
+                "$mainUrl/api/anime/$epId?embed=1",
+                headers = nwHeaders + ("X-Neko-Provider-Purpose" to "manual"),
+                timeout = 20L
+            )
+            if (resp.code in 200..299) {
+                val arr = JSONObject(resp.text).optJSONArray("streams")
+                (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("url") }
+                    .firstOrNull { it.contains("flixcloud.cc/e/") }
+            } else null
         } catch (e: Exception) {
-            Log.e("NekoWatch", "loadLinks ep $num fallo: ${e.message}")
-            false
+            Log.w("NekoWatch", "lunarx watch ep $num fallo: ${e.message}")
+            null
         }
+        val flix = flixEmbed?.let { resolveFlix(it) }
+        if (strm == null && flix == null) {
+            Log.w("NekoWatch", "loadLinks ep $num: ningún proveedor resolvió")
+            return false
+        }
+
+        var emitted = false
+        if (strm != null) {
+            val audios = decodeDecimalPlaylist(strm.masterUrl)?.lines()
+                ?.count { it.startsWith("#EXT-X-MEDIA:TYPE=AUDIO") } ?: 0
+            callback(newExtractorLink(name, "NekoWatch [STRM.CX $audios audios]", strm.masterUrl, ExtractorLinkType.M3U8) {
+                this.referer = STRM_REFERER
+                this.headers = strmHeaders
+                this.quality = Qualities.P1080.value
+            })
+            emitted = true
+        }
+        if (flix != null) {
+            callback(newExtractorLink(name, "NekoWatch [FlixCloud]", flix.masterUrl, ExtractorLinkType.M3U8) {
+                this.referer = FLIX_REFERER
+                this.headers = browserHeaders + mapOf(
+                    "Referer" to FLIX_REFERER,
+                    "Origin" to FLIX_BASE,
+                    "Accept" to "*/*",
+                )
+                this.quality = Qualities.P1080.value
+            })
+            emitted = true
+        }
+
+        val seenSubs = mutableSetOf<String>()
+        strm?.subtitles?.forEach { (label, assUrl) ->
+            if (!seenSubs.add(label.lowercase())) return@forEach
+            val key = subCounter.getAndIncrement()
+            subCache[key] = assUrl
+            subtitleCallback(newSubtitleFile(label, "$mainUrl/__nwsub/$key.ass") {
+                this.headers = strmHeaders
+            })
+        }
+        flix?.subtitles?.forEach { (lang, subUrl) ->
+            if (!seenSubs.add(lang.lowercase())) return@forEach
+            val ext = subUrl.substringAfterLast(".", "").substringBefore("?").uppercase()
+                .takeIf { it in listOf("ASS", "SSA", "SRT", "VTT") }
+            val subName = if (ext != null) "$lang ($ext)" else lang
+            subtitleCallback(newSubtitleFile(subName, subUrl) {
+                this.headers = mapOf(
+                    "Referer" to FLIX_REFERER,
+                    "User-Agent" to (browserHeaders["User-Agent"] ?: "")
+                )
+            })
+        }
+        Log.d("NekoWatch", "loadLinks ep $num: strm=${strm != null} flix=${flix != null} subs=${seenSubs.size}")
+        return emitted
     }
 
     // ------------------------------------------------------------------
@@ -692,10 +851,78 @@ class NekowatchProvider : MainAPI() {
 
     @Suppress("ObjectLiteralToLambda")
     override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? {
+        val isStrm = extractorLink.referer?.contains("strm.cx") == true
         return object : Interceptor {
             override fun intercept(chain: Interceptor.Chain): Response {
                 val request = chain.request()
                 val url = request.url.toString()
+
+                if (url.contains("__nwsub/")) {
+                    val key = Regex("""__nwsub/(\d+)\.ass""").find(url)?.groupValues?.get(1)?.toIntOrNull()
+                    val ass = key?.let { subCache[it] }
+                    if (ass.isNullOrBlank()) {
+                        Log.w("NekoWatch", "interceptor ASS $key no cacheado")
+                        return chain.proceed(request)
+                    }
+                    val bodyStr = try {
+                        val client = okhttp3.OkHttpClient.Builder()
+                            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                            .build()
+                        val req = okhttp3.Request.Builder().url(ass).apply {
+                            for ((k, v) in strmHeaders) header(k, v)
+                        }.build()
+                        client.newCall(req).execute().use { r ->
+                            if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                        }
+                    } catch (e: Exception) {
+                        Log.w("NekoWatch", "interceptor ASS fetch fallo: ${e.message}")
+                        ""
+                    }
+                    if (bodyStr.isBlank()) return chain.proceed(request)
+                    return Response.Builder()
+                        .request(request)
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(okhttp3.ResponseBody.create("text/plain; charset=utf-8".toMediaTypeOrNull(), bodyStr))
+                        .build()
+                }
+
+                if (isStrm) {
+                    val newReq = request.newBuilder().apply {
+                        for ((k, v) in strmHeaders) header(k, v)
+                    }.build()
+                    val response = chain.proceed(newReq)
+                    return try {
+                        if (url.contains(".m3u8")) {
+                            val txt = response.peekBody(2L * 1024 * 1024).string()
+                            val dec = decodeDecimalPlaylist(txt)
+                            if (dec != null) {
+                                Log.d("NekoWatch", "interceptor strm master decodificado len=${dec.length}")
+                                return response.newBuilder()
+                                    .body(okhttp3.ResponseBody.create("application/vnd.apple.mpegurl".toMediaTypeOrNull(), dec))
+                                    .removeHeader("Content-Length")
+                                    .removeHeader("Content-Encoding")
+                                    .build()
+                            }
+                            return response
+                        }
+                        if (url.contains(".jpg") || url.contains(".jpeg")) {
+                            val bytes = response.body?.bytes() ?: return response
+                            if (bytes.isNotEmpty() && bytes[0] == 0x47.toByte()) {
+                                return response.newBuilder()
+                                    .body(okhttp3.ResponseBody.create("video/MP2T".toMediaTypeOrNull(), bytes))
+                                    .removeHeader("Content-Length")
+                                    .build()
+                            }
+                        }
+                        response
+                    } catch (e: Exception) {
+                        Log.w("NekoWatch", "interceptor strm error: ${e.message}")
+                        response
+                    }
+                }
 
                 if (url.contains("slopnet.site")) {
                     val newReq = request.newBuilder()

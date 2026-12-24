@@ -8,7 +8,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class NekowatchPlugin : Plugin() {
     override fun load(context: Context) {
-        Log.i("NekoWatch", "BUILD v1 cargado - API propia + flixcloud")
+        Log.i("NekoWatch", "BUILD v3 cargado - STRM.CX 15 audios + ASS")
         registerMainAPI(NekowatchProvider())
     }
 }
