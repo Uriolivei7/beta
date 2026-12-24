@@ -6490,3 +6490,17 @@ Huella `BUILD v3 cargado - BANDWIDTH saneado para ExoPlayer`, versión **3** (`f
 **Fix v23**: se quita `ensureStarted()` de `Plugin.load()`. El puerto fijo `FIXED_PORT = 17866` se conserva y el proxy arranca igual al primer `poster(id)` (que ocurre en `getMainPage`, `search` y `load`, incluido abrir un favorito). Así `load()` vuelve a ser idéntico al de v21 que sí cargaba. Huella `BUILD v23 cargado - puerto fijo, proxy al primer poster`, versión **23** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Si sigue sin cargar**: hace falta el mensaje exacto de CloudStream (`Failed to load plugin AnimeonsenProvider: ...`) y la línea `PluginManager` de logcat sin filtrar, para distinguir entre caché corrupta, Modo seguro ACTIVADO o `NoClassDefFoundError`. No hacer más cambios a ciegas.
+
+## AnimeonsenProvider v24 — caché envenenada con 401 de 66 chars (23 Dic 2026)
+**Log del usuario (v23)**: el plugin carga, `ImageProxy escuchando en 17866`, search/load/loadLinks/subtítulos funcionan, pero `getMainPage` sale vacío. Líneas clave:
+- 22:45:51 `Logs Error Token Crítico: timeout`
+- 22:45:56 `prefetchJson guardados=7 de 7` y después `apiText caché WebView ... (66 chars)` para el principal y los 6 géneros.
+Verificado en vivo: `GET /v4/content/index?start=0&limit=30` sin token → **401, len=66** (`{"error":...}`). El prefetch corrió con `Bearer null` y guardó ese error en `jsonCache` **sin expiración ni validación**, así que `getMainPage` siguió leyendo el 401 para siempre, mientras search/load/loadLinks (prefetcheados después de obtener token) sí traían JSON válido.
+
+**Fix v24**:
+1. `CfBypass.isValidApiJson()` exige JSON de contenido (`content`/`result`/`metadata`/`uri`/`cursor`) y rechaza `"error"` o `"status":false`; `cacheJson()` solo guarda respuestas válidas y loguea las descartadas.
+2. `cachedJson()` vuelve a validar al leer.
+3. `resetCacheIfTokenChanged(authHeader)` limpia `jsonCache` cuando cambia el token; se llama al inicio de `fetchJson` y `prefetchJson`. Así un 401 de un token viejo/nulo nunca sobrevive al token nuevo.
+4. Huella `BUILD v24 cargado - cache valida y ligada al token`, versión **24** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente**: compilar/subir, actualizar `fileSize`, instalar y abrir home. Esperado: `respuesta descartada` si el token aún no está, y tras `Token obtenido correctamente` → `getMainPage` con 7 filas y JSON de miles de chars (nunca 66 chars).

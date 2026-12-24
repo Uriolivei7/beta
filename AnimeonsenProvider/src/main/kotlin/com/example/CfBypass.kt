@@ -42,10 +42,34 @@ object CfBypass {
     private var renderedHtml: String? = null
     private var renderedText: String? = null
     private var challengeUnresolved = false
+    private var cacheToken: String = ""
 
     fun wasChallengeUnresolved(): Boolean = challengeUnresolved
 
-    fun cachedJson(url: String): String? = jsonCache[url]
+    /** El API devuelve 401 {"error":...} de 66 chars sin token; nunca se debe cachear. */
+    private fun isValidApiJson(s: String): Boolean {
+        val t = s.trimStart()
+        if (!t.startsWith("{")) return false
+        if (t.contains("\"error\"", true) || t.contains("\"status\":false", true)) return false
+        return t.contains("\"content\"") || t.contains("\"result\"") ||
+            t.contains("\"metadata\"") || t.contains("\"uri\"") || t.contains("\"cursor\"")
+    }
+
+    fun resetCacheIfTokenChanged(authHeader: String?) {
+        val t = authHeader?.removePrefix("Bearer ")?.trim().orEmpty()
+        if (t != cacheToken) {
+            cacheToken = t
+            jsonCache.clear()
+            Log.d(TAG, "caché WebView limpiada por cambio de token")
+        }
+    }
+
+    fun cachedJson(url: String): String? = jsonCache[url]?.takeIf { isValidApiJson(it) }
+
+    private fun cacheJson(url: String, text: String) {
+        if (isValidApiJson(text)) jsonCache[url] = text
+        else Log.w(TAG, "respuesta descartada (no es JSON de contenido, len=${text.length})")
+    }
 
     fun takeRenderedHtml(): String? {
         val h = renderedHtml
@@ -95,6 +119,7 @@ object CfBypass {
 
     /** Trae el JSON de un endpoint con WebView oculto, sin diálogo ni cookie. */
     suspend fun fetchJson(url: String, appCtx: Context, headers: Map<String, String>, waitMs: Long = 20000L): String? {
+        resetCacheIfTokenChanged(headers["Authorization"])
         jsonCache[url]?.let { return it }
         jsonMutex.lock()
         try {
@@ -150,7 +175,7 @@ object CfBypass {
                 try { wv?.destroy() } catch (_: Exception) {}
             }
             }
-            if (!result.isNullOrBlank()) jsonCache[url] = result
+            if (!result.isNullOrBlank()) cacheJson(url, result)
             return result
         } finally {
             jsonMutex.unlock()
@@ -163,6 +188,7 @@ object CfBypass {
         headers: Map<String, String>,
         waitMs: Long = 40000L
     ) {
+        resetCacheIfTokenChanged(headers["Authorization"])
         if (urls.all { jsonCache.containsKey(it) }) return
         jsonMutex.lock()
         try {
@@ -223,7 +249,7 @@ object CfBypass {
                             for ((k, v) in map) {
                                 val t = v.trimStart()
                                 if (t.startsWith("{") || t.startsWith("[")) {
-                                    jsonCache[k] = v
+                                    cacheJson(k, v)
                                     saved++
                                 }
                             }
