@@ -6710,3 +6710,17 @@ Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Overgeared EP
 
 **Estado**: versiones a **4** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente). Huella `BUILD v4 cargado - STRM.CX descarga master + banner`. Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NekowatchProvider:make --console=plain -q`.
 Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Overgeared EP6 → esperado `strm-cx ep 6 (sub): 15 audios, N subs ASS`, `Load complete` y dos links (`NekoWatch [STRM.CX 15 audios]`, `NekoWatch [FlixCloud]`); reproducir el STRM.CX y elegir `Spanish (Latin America)` en pistas de audio.
+
+### NekowatchProvider v5 — sinopsis (plot) desde AniList + fallback well-known (24 Dic 2026)
+**Reporte del usuario**: en el detalle sale "trama no encontrada" (plot vacío).
+
+**Causa**: `load()` toma los metadatos de `metaCache` (poblado desde `/api/home?v=2` y `/api/anime/search?q=`), pero esos endpoints suelen devolver `"description": ""` (Overgeared 212888: vacío en search y en rankedRails; home solo tiene descripción en hero/featured). AniList solo se consultaba cuando `meta == null`; el fix anterior (`loadHomeMeta` enriquece banner) tampoco rellenaba la descripción si el ítem de home la traía vacía.
+
+**Fix v5**:
+1. `hasPlot(meta)` + `mergeMeta(base, extra)`: fusiona en `meta` los campos que falten (description, banner, poster, score, año, géneros, etc.) sin pisar los existentes.
+2. `load()`: si `!hasPlot(meta)` → `fetchAniListMeta(id)` (**POST** a `https://graphql.anilist.co`, verificado: Overgeared devuelve descripción de 713 chars) y merge; si sigue sin plot y hay título real → `fetchWellKnownMeta(id, title)` que parsea el bloque ```json (JSON-LD) de `/.well-known/search?q=<título>` y extrae `description` cuando la URL coincide con `/anime/{id}`.
+3. Log del detalle ampliado: `load <id> '<title>' [fuente]: N eps poster=.. banner=.. plot=true/false`.
+4. Nota: el frontend de NekoWatch usa un proxy `/api/anilist?q=<fnv64(query)>&op=<operationName>&v=<vars>` (hash FNV-1a two-way de la query normalizada); probado desde PC con el hash de `NekoWatchAnimeDetails` devuelve `400 {"error":"invalid_graphql_query"}`, así que no se usa: AniList directo por POST + well-known como respaldo.
+
+**Estado**: versiones a **5** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente). Huella `BUILD v5 cargado - sinopsis desde AniList/well-known`. Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NekowatchProvider:make --console=plain -q`.
+Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Overgeared → esperado `load 212888 'Overgeared' [cache]: 12 eps poster=true banner=true plot=true` y sinopsis visible. Si sale `plot=false`, revisar en log si aparece `AniList meta 212888 fallo:` (red/IP bloqueando graphql.anilist.co) para valorar otro respaldo.

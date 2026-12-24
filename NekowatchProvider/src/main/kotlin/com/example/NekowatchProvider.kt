@@ -514,17 +514,56 @@ class NekowatchProvider : MainAPI() {
 
     private suspend fun fetchAniListMeta(id: Int): JSONObject? {
         return try {
-            val q = "query (\$id: Int) { Media(id: \$id, type: ANIME) { id title { english romaji native } description(asHtml: false) coverImage { extraLarge large } bannerImage averageScore seasonYear status genres format } }"
-            val resp = app.get(
+            val body = """{"query":"query (\$id: Int) { Media(id: \$id, type: ANIME) { id title { english romaji native } description(asHtml: false) coverImage { extraLarge large } bannerImage averageScore seasonYear status genres format } }","variables":{"id":$id}}"""
+            val resp = app.post(
                 "https://graphql.anilist.co",
-                headers = mapOf("Accept" to "application/json"),
-                params = mapOf("query" to q, "variables" to """{"id":$id}"""),
-                timeout = 15L
+                headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
+                requestBody = body.toRequestBody("application/json".toMediaTypeOrNull()),
+                timeout = 20L
             )
             val media = JSONObject(resp.text).optJSONObject("data")?.optJSONObject("Media") ?: return null
             normalizeAniList(media)
         } catch (e: Exception) {
             Log.w("NekoWatch", "AniList meta $id fallo: ${e.message}")
+            null
+        }
+    }
+
+    private fun hasPlot(meta: JSONObject?): Boolean =
+        !meta?.optString("description").isNullOrBlank()
+
+    private fun mergeMeta(base: JSONObject?, extra: JSONObject): JSONObject {
+        val out = if (base != null) JSONObject(base.toString()) else JSONObject()
+        for (k in extra.keys()) {
+            val v = extra.opt(k)
+            val cur = out.opt(k)
+            val empty = cur == null || cur == JSONObject.NULL ||
+                (cur is String && cur.isBlank()) ||
+                (cur is JSONArray && cur.length() == 0)
+            val useful = v != null && v != JSONObject.NULL &&
+                !(v is String && v.isBlank()) &&
+                !(v is JSONArray && v.length() == 0)
+            if (empty && useful) out.put(k, v)
+        }
+        return out
+    }
+
+    private suspend fun fetchWellKnownMeta(id: Int, title: String): JSONObject? {
+        return try {
+            val url = "$mainUrl/.well-known/search?q=${java.net.URLEncoder.encode(title, "UTF-8")}"
+            val text = app.get(url, headers = nwHeaders, timeout = 15L).text
+            val blocks = Regex("""```json\s*(\{[\s\S]*?\})\s*```""").findAll(text)
+                .map { it.groupValues[1] }.toList()
+            for (b in blocks) {
+                val o = try { JSONObject(b) } catch (_: Exception) { continue }
+                if (o.optString("url").endsWith("/anime/$id")) {
+                    val desc = o.optString("description").trim()
+                    if (desc.isNotBlank()) return JSONObject().put("description", desc)
+                }
+            }
+            null
+        } catch (e: Exception) {
+            Log.w("NekoWatch", "well-known meta $id fallo: ${e.message}")
             null
         }
     }
@@ -575,11 +614,14 @@ class NekowatchProvider : MainAPI() {
 
         var meta = metaCache[id]
         var metaSrc = "cache"
-        if (meta == null || meta.optString("bannerImage").isBlank()) {
+        if (meta == null || meta.optString("bannerImage").isBlank() || !hasPlot(meta)) {
             loadHomeMeta()
             metaCache[id]?.let { meta = it }
-            if (meta == null) {
-                meta = fetchAniListMeta(id)
+        }
+        if (!hasPlot(meta)) {
+            val ani = fetchAniListMeta(id)
+            if (ani != null) {
+                meta = mergeMeta(meta, ani)
                 metaSrc = "anilist"
             }
         }
@@ -591,6 +633,13 @@ class NekowatchProvider : MainAPI() {
             }
         }
         val title = meta?.optString("title")?.trim()?.takeIf { it.isNotBlank() } ?: "Anime $id"
+        if (!hasPlot(meta) && !title.startsWith("Anime ")) {
+            val wk = fetchWellKnownMeta(id, title)
+            if (wk != null) {
+                meta = mergeMeta(meta, wk)
+                metaSrc = "$metaSrc+wellknown"
+            }
+        }
         val posterRaw = listOfNotNull(
             meta?.optString("posterUrl"),
             meta?.optString("coverImage"),
@@ -602,7 +651,7 @@ class NekowatchProvider : MainAPI() {
         val genres = meta?.optJSONArray("genres")?.let { arr ->
             (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
         } ?: meta?.optString("genres")?.split(Regex("""[,\s]+"""))?.filter { it.isNotBlank() }
-        Log.d("NekoWatch", "load $id '$title' [$metaSrc]: ${episodes.size} eps poster=${poster != null} banner=${banner != null}")
+        Log.d("NekoWatch", "load $id '$title' [$metaSrc]: ${episodes.size} eps poster=${poster != null} banner=${banner != null} plot=${hasPlot(meta)}")
 
         return newTvSeriesLoadResponse(title, "$mainUrl/anime/$id", TvType.Anime, episodes) {
             this.posterUrl = poster
