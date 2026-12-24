@@ -8,7 +8,7 @@ import android.util.Log
 @CloudstreamPlugin
 class AnimeonsenPlugin: Plugin() {
     override fun load(context: Context) {
-        Log.i("AnimeOnsen", "BUILD v24 cargado - cache valida y ligada al token")
+        Log.i("AnimeOnsen", "BUILD v25 cargado - cache rechaza solo errores")
         AnimeonsenProvider.pluginContext = context
         registerMainAPI(AnimeonsenProvider())
     }

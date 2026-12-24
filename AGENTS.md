@@ -6504,3 +6504,12 @@ Verificado en vivo: `GET /v4/content/index?start=0&limit=30` sin token → **401
 4. Huella `BUILD v24 cargado - cache valida y ligada al token`, versión **24** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente**: compilar/subir, actualizar `fileSize`, instalar y abrir home. Esperado: `respuesta descartada` si el token aún no está, y tras `Token obtenido correctamente` → `getMainPage` con 7 filas y JSON de miles de chars (nunca 66 chars).
+
+## AnimeonsenProvider v25 — filtro de caché solo rechaza errores (23 Dic 2026)
+**Log del usuario (v24)**: home y search arreglados (`6078` / `79565` chars), pero `load` falla: `respuesta descartada (no es JSON de contenido, len=1504 / 1748)` → `prefetchJson guardados=2 de 3` → `API bloqueada HTTP=403` en `/extensive`.
+
+**Causa**: `isValidApiJson()` de v24 exigía una de las claves `content`/`result`/`metadata`/`uri`/`cursor`, pero los JSON de `/content/{id}/extensive` y `/content/{id}/episodes` (1504/1748 chars) usan otras claves y fueron descartados por error, cayendo al reintento OkHttp (403 CF).
+
+**Fix v25**: `isValidApiJson()` solo exige que sea un objeto JSON `{...}` sin `"error"` ni `"status":false` (y longitud >= 100 o `"result"` para búsquedas vacías). El 401 de 66 chars sigue rechazado; los detalles/episodios válidos se cachean. Huella `BUILD v25 cargado - cache rechaza solo errores`, versión **25** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente**: compilar/subir, actualizar `fileSize`, instalar y probar home + búsqueda + abrir un anime. Esperado: `prefetchJson guardados=3 de 3`, `Detalles obtenidos`, episodios y reproducción, sin `respuesta descartada` para JSON válidos.

@@ -48,11 +48,10 @@ object CfBypass {
 
     /** El API devuelve 401 {"error":...} de 66 chars sin token; nunca se debe cachear. */
     private fun isValidApiJson(s: String): Boolean {
-        val t = s.trimStart()
-        if (!t.startsWith("{")) return false
+        val t = s.trim()
+        if (!t.startsWith("{") || !t.endsWith("}")) return false
         if (t.contains("\"error\"", true) || t.contains("\"status\":false", true)) return false
-        return t.contains("\"content\"") || t.contains("\"result\"") ||
-            t.contains("\"metadata\"") || t.contains("\"uri\"") || t.contains("\"cursor\"")
+        return t.length >= 100 || t.contains("\"result\"") || t == "{}"
     }
 
     fun resetCacheIfTokenChanged(authHeader: String?) {
