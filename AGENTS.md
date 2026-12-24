@@ -6531,3 +6531,15 @@ Verificado en vivo: `GET /v4/content/index?start=0&limit=30` sin token → **401
 4. Huella `BUILD v26 cargado - reintento token y sin prefetch sin token`, versión **26** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente**: compilar/subir, actualizar `fileSize`, instalar y abrir el home **nada más arrancar la app**. Esperado: `Solicitando nuevo token ... (intento 1/3)` con reintento si hay 502, y `prefetchJson guardados=7 de 7` a la primera.
+
+## AnimeonsenProvider v27 — prefetch progresivo por URL (24 Dic 2026)
+**Log del usuario (v26)**: v26 arregló el primer arranque (`prefetchJson guardados=7 de 7` a la primera, token 200 en intento 1/3), pero `load()` sigue fallando en algunos títulos: `prefetchJson timeout sin mapa (3 urls)` → `API bloqueada HTTP=403` (`lfoEwtiZA56dL8OR`, `DsRpwDIu89A6cvyN`), mientras otros cargan bien.
+
+**Causa**: `prefetchJson` usaba `Promise.all` y solo publicaba `window.__pmMap` **al terminar todas las URLs**. Si una de las 3 era desafiada por Cloudflare, no se publicaba nada y se perdían también las 2 respuestas válidas → 25 s de timeout → `getDoc` caía a OkHttp (403). Además un diálogo CF que agotaba su timeout (`subtitles/.../languages`, `probe="blocked"`) ponía `challengeUnresolved = true` y podía cortar la siguiente ruta.
+
+**Fix v27**:
+1. El JS de `prefetchJson` publica `window.__pmMap` **después de cada fetch** y marca `window.__pmDone` al final; el sondeo de Kotlin cachea cada URL válida progresivamente (`jsonCache[k] = v`) y termina en cuanto `__pmDone` o ya están todas. Una URL fallida ya no tira las otras dos.
+2. Log `prefetchJson guardados=N de M` (incluso parcial) en vez de `timeout sin mapa`.
+3. Huella `BUILD v27 cargado - prefetch progresivo por URL`, versión **27** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente**: compilar/subir, actualizar `fileSize`, instalar y abrir títulos que antes fallaban (`lfoEwtiZA56dL8OR`). Esperado: `prefetchJson guardados=2 de 3` o `3 de 3`, `Detalles obtenidos` y episodios, sin `timeout sin mapa`.

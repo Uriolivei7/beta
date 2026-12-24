@@ -207,7 +207,7 @@ object CfBypass {
                     val arr = org.json.JSONArray(todo).toString()
                     val js = """
 (function(){
-  if (window.__pmMap) return;
+  if (window.__pmDone) return;
   (async function(){
     var out = {};
     var urls = $arr;
@@ -216,8 +216,10 @@ object CfBypass {
         var r = await fetch(u, {headers:{'Authorization':'Bearer $token'}});
         out[u] = await r.text();
       } catch(e) { out[u] = ''; }
+      window.__pmMap = JSON.stringify(out);
+      window.__pmCount = Object.keys(out).length;
     }));
-    window.__pmMap = JSON.stringify(out);
+    window.__pmDone = true;
   })();
 })()
 """
@@ -228,35 +230,36 @@ object CfBypass {
                     }
                     wv.loadUrl(todo.first(), headers)
                     var done = false
+                    var saved = 0
                     repeat((waitMs / 300L).toInt().coerceAtLeast(1)) {
                         if (done) return@repeat
-                        wv.evaluateJavascript("window.__pmMap || null") { raw ->
+                        wv.evaluateJavascript("JSON.stringify({m:window.__pmMap||null,d:!!window.__pmDone})") { raw ->
                             if (raw != null && raw != "null") {
                                 try {
-                                    val decoded = JSONObject("{\"d\":$raw}").getString("d")
-                                    val o = JSONObject(decoded)
-                                    val m = mutableMapOf<String, String>()
-                                    for (k in o.keys()) m[k] = o.optString(k)
-                                    if (!state.isCompleted) state.complete(m)
+                                    val o = JSONObject(raw)
+                                    val mapStr = o.optString("m")
+                                    if (mapStr.length > 2) {
+                                        val inner = JSONObject(mapStr)
+                                        for (k in inner.keys()) {
+                                            val v = inner.optString(k)
+                                            if (jsonCache.containsKey(k)) continue
+                                            if (isValidApiJson(v)) {
+                                                jsonCache[k] = v
+                                                saved++
+                                            }
+                                        }
+                                    }
+                                    if (o.optBoolean("d") || todo.all { jsonCache.containsKey(it) }) {
+                                        if (!state.isCompleted) state.complete(java.util.Collections.emptyMap())
+                                    }
                                 } catch (_: Exception) {
                                 }
                             }
                         }
-                        val map = withTimeoutOrNull(300L) { state.await() }
-                        if (map != null) {
-                            var saved = 0
-                            for ((k, v) in map) {
-                                val t = v.trimStart()
-                                if (t.startsWith("{") || t.startsWith("[")) {
-                                    cacheJson(k, v)
-                                    saved++
-                                }
-                            }
-                            Log.d(TAG, "prefetchJson guardados=$saved de ${todo.size}")
-                            done = true
-                        }
+                        withTimeoutOrNull(300L) { state.await() }?.let { done = true }
                     }
-                    if (!done) Log.w(TAG, "prefetchJson timeout sin mapa (${todo.size} urls)")
+                    if (saved > 0) Log.d(TAG, "prefetchJson guardados=$saved de ${todo.size}")
+                    else Log.w(TAG, "prefetchJson sin resultados (${todo.size} urls)")
                 } catch (t: Throwable) {
                     Log.w(TAG, "prefetchJson fallo: ${t.message}")
                 } finally {
