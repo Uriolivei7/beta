@@ -6513,3 +6513,21 @@ Verificado en vivo: `GET /v4/content/index?start=0&limit=30` sin token → **401
 **Fix v25**: `isValidApiJson()` solo exige que sea un objeto JSON `{...}` sin `"error"` ni `"status":false` (y longitud >= 100 o `"result"` para búsquedas vacías). El 401 de 66 chars sigue rechazado; los detalles/episodios válidos se cachean. Huella `BUILD v25 cargado - cache rechaza solo errores`, versión **25** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente**: compilar/subir, actualizar `fileSize`, instalar y probar home + búsqueda + abrir un anime. Esperado: `prefetchJson guardados=3 de 3`, `Detalles obtenidos`, episodios y reproducción, sin `respuesta descartada` para JSON válidos.
+
+## AnimeonsenProvider v26 — primer arranque falla por 502 del auth (23 Dic 2026)
+**Log del usuario (v25)**: la primera carga del home sale vacía y la segunda sí funciona. Secuencia exacta:
+- 23:28:10 `Respuesta Auth Code: 502` → `caché WebView limpiada por cambio de token`
+- 23:28:51 `prefetchJson timeout sin mapa (7 urls)` (40 s quemados con `Bearer null`)
+- 23:28:52 token 200 → diálogo CF → `usando JSON del WebView ... (6082 chars)` (solo 1 URL)
+- 23:29:36..44 géneros 403 / `Timed out waiting for 120000 ms`
+- 23:31:44 `prefetchJson guardados=7 de 7` → home y loads completos después.
+
+**Causa**: `auth.animeonsen.xyz/oauth/token` devuelve 502/timeout transitorio al arrancar. `getAuthToken()` hacia **1 solo intento** y devolvía null; `getMainPage` lanzaba `prefetchJson` igual con `Bearer null`, agotando 40 s y envenenando el flujo del primer arranque. El token se obtenía después, pero ya se había perdido la primera carga.
+
+**Fix v26**:
+1. `getAuthToken()` reintenta hasta **3 veces** (backoff 800/1600 ms, timeout 20 s, re-lanza `CancellationException`).
+2. `getMainPage()` y `load()` devuelven vacío/null **sin prefetchear** si no hay token (evita el `Bearer null` de 40 s).
+3. `prefetchJson` timeout 40 s → **25 s**.
+4. Huella `BUILD v26 cargado - reintento token y sin prefetch sin token`, versión **26** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente**: compilar/subir, actualizar `fileSize`, instalar y abrir el home **nada más arrancar la app**. Esperado: `Solicitando nuevo token ... (intento 1/3)` con reintento si hay 502, y `prefetchJson guardados=7 de 7` a la primera.

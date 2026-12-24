@@ -129,48 +129,51 @@ class AnimeonsenProvider : MainAPI() {
             return accessToken
         }
 
-        return try {
-            Log.d(TAG, "Logs: Solicitando nuevo token a auth.animeonsen.xyz...")
-
-            val bodyJson = """{
+        val bodyJson = """{
             "client_id":"f296be26-28b5-4358-b5a1-6259575e23b7",
             "client_secret":"349038c4157d0480784753841217270c3c5b35f4281eaee029de21cb04084235",
             "grant_type":"client_credentials"
         }""".trimIndent()
 
-            val response = app.post(
-                "https://auth.animeonsen.xyz/oauth/token",
-                headers = mapOf(
-                    "Content-Type" to "application/json",
-                    "Accept" to "application/json",
-                    "User-Agent" to userAgent
-                ),
-                requestBody = bodyJson.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()),
-                timeout = 30
-            )
-
-            Log.d(TAG, "Logs: Respuesta Auth Code: ${response.code}")
-
-            if (response.code == 200 && response.text.startsWith("{")) {
-                val json = AppUtils.parseJson<TokenResponse>(response.text)
-                accessToken = json.access_token
-                Log.d(TAG, "Logs: Token obtenido correctamente")
-                accessToken
-            } else {
-                Log.e(TAG, "Logs Error: El servidor no envió JSON o dio error. Code: ${response.code}")
-                if (response.text.contains("cloudflare")) {
-                    Log.e(TAG, "Logs: Detectado bloqueo o timeout de Cloudflare (Error 522/524)")
+        // El auth devuelve 502/timeout transitorio: hasta 3 intentos con backoff corto.
+        for (attempt in 1..3) {
+            try {
+                Log.d(TAG, "Logs: Solicitando nuevo token a auth.animeonsen.xyz... (intento $attempt/3)")
+                val response = app.post(
+                    "https://auth.animeonsen.xyz/oauth/token",
+                    headers = mapOf(
+                        "Content-Type" to "application/json",
+                        "Accept" to "application/json",
+                        "User-Agent" to userAgent
+                    ),
+                    requestBody = bodyJson.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()),
+                    timeout = 20
+                )
+                Log.d(TAG, "Logs: Respuesta Auth Code: ${response.code}")
+                if (response.code == 200 && response.text.startsWith("{")) {
+                    val json = AppUtils.parseJson<TokenResponse>(response.text)
+                    accessToken = json.access_token
+                    Log.d(TAG, "Logs: Token obtenido correctamente")
+                    return accessToken
                 }
-                null
+                Log.w(TAG, "Logs Error Token intento $attempt: HTTP ${response.code}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Logs Error Token intento $attempt: ${e.localizedMessage}")
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Logs Error Token Crítico: ${e.localizedMessage}")
-            null
+            if (attempt < 3) kotlinx.coroutines.delay(800L * attempt)
         }
+        Log.e(TAG, "Logs Error Token Crítico: sin token tras 3 intentos")
+        return null
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val token = getAuthToken()
+        if (token == null) {
+            Log.w(TAG, "Logs: getMainPage sin token, no se prefetchea")
+            return newHomePageResponse(emptyList(), false)
+        }
         val pages = java.util.concurrent.CopyOnWriteArrayList<HomePageList>()
 
         val requestHeaders = mapOf(
@@ -253,9 +256,12 @@ class AnimeonsenProvider : MainAPI() {
         }
     }
 
-    override suspend fun load(url: String): LoadResponse {
+    override suspend fun load(url: String): LoadResponse? {
         Log.d(TAG, "Logs: Obteniendo token...")
-        val token = getAuthToken()
+        val token = getAuthToken() ?: run {
+            Log.w(TAG, "Logs: load sin token")
+            return null
+        }
 
         val contentId = if (url.startsWith("http")) url.split("/").last() else url
         Log.d(TAG, "Logs: === Iniciando Load para ID: $contentId ===")

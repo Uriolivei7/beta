@@ -185,7 +185,7 @@ object CfBypass {
         urls: List<String>,
         appCtx: Context,
         headers: Map<String, String>,
-        waitMs: Long = 40000L
+        waitMs: Long = 25000L
     ) {
         resetCacheIfTokenChanged(headers["Authorization"])
         if (urls.all { jsonCache.containsKey(it) }) return
