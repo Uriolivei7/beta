@@ -6564,3 +6564,14 @@ Verificado en vivo: `GET /v4/content/index?start=0&limit=30` sin token → **401
 **Fix v29**: en `getMainPage`, `search`, `load` y `loadLinks` se llama **primero** a `CfBypass.solve(url, ctx, extraHeaders = Bearer)` (con caché de 20 min por host, así que solo abre el diálogo cuando hace falta) y **después** al prefetch/fetchJson. En `getMainPage`: solve → `prefetchJson` (15 s) → rellenar faltantes con `fetchJson` (12 s, presupuesto 55 s). Huella `BUILD v29 cargado - CF dialog antes de prefetch`, versión **29** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 
 **Pendiente**: compilar/subir, actualizar `fileSize`, instalar y abrir home. Esperado: `CF dialog` (una vez, o `CF clearance reutilizada`), luego `prefetchJson guardados=7 de 7` / `getMainPage caché=7/7` y filas visibles a la primera, sin 403 ni timeouts de 120 s.
+
+## AnimeonsenProvider v30 — volver a v26 + reintento prefetch (24 Dic 2026)
+**Log del usuario (v29)**: todo vacío. `CF dialog` → `caché WebView limpiada por cambio de token` → `prefetchJson sin resultados (7 urls)` → `getMainPage caché=0/7`; `search/returner` también 403. v27/v28/v29 fueron regresiones: **v26 era la mejor versión** (`guardados=7 de 7`, home/search/load/loadLinks funcionando, solo fallaba algún `load()` puntual).
+
+**Fix v30 (revert a v26 + una mejora)**:
+1. Quitados los `CfBypass.solve()` extra que v29 añadió en `getMainPage`, `search`, `load` y `loadLinks`, y el bucle de 14 `fetchJson` individuales de v28. Vuelven las llamadas directas `prefetchJson` de v26.
+2. `prefetchJson` recupera el `Promise.all` de v26 (un WebView para todas las URLs) **con hasta 2 intentos con WebView nuevo** si el primero no guarda nada; log `prefetchJson intento N guardados=...` y `prefetchJson total=N/M`. `waitMs=25000`, `fetchJson` vuelve a 20000.
+3. Se conservan los arreglos buenos posteriores a v26: `isValidApiJson` de v25 (solo rechaza errores), `resetCacheIfTokenChanged`, reintento de token y puerto fijo 17866 del proxy de posters.
+4. Huella `BUILD v30 cargado - vuelta a v26 + reintento prefetch`, versión **30** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+
+**Pendiente**: compilar/subir, actualizar `fileSize`, instalar y comprobar home/search/load/loadLinks. Esperado volver al nivel de v26 (`prefetchJson guardados=7 de 7` en el home) y, cuando una ruta falle, ver `prefetchJson intento 1 guardados=0` seguido del intento 2.

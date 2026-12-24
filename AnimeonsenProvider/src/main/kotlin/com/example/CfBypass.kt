@@ -117,7 +117,7 @@ object CfBypass {
         .ifBlank { "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" }
 
     /** Trae el JSON de un endpoint con WebView oculto, sin diálogo ni cookie. */
-    suspend fun fetchJson(url: String, appCtx: Context, headers: Map<String, String>, waitMs: Long = 12000L): String? {
+    suspend fun fetchJson(url: String, appCtx: Context, headers: Map<String, String>, waitMs: Long = 20000L): String? {
         resetCacheIfTokenChanged(headers["Authorization"])
         jsonCache[url]?.let { return it }
         jsonMutex.lock()
@@ -193,21 +193,24 @@ object CfBypass {
         try {
             val todo = urls.filterNot { jsonCache.containsKey(it) }
             if (todo.isEmpty()) return
-            withContext(Dispatchers.Main) {
-                var wv: WebView? = null
-                try {
-                    val state = CompletableDeferred<Map<String, String>>()
-                    wv = WebView(appCtx)
-                    wv.settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        cacheMode = WebSettings.LOAD_NO_CACHE
-                    }
-                    val token = headers["Authorization"]?.removePrefix("Bearer ")?.replace("'", "\\'") ?: ""
-                    val arr = org.json.JSONArray(todo).toString()
-                    val js = """
+            for (attempt in 1..2) {
+                val remaining = todo.filterNot { jsonCache.containsKey(it) }
+                if (remaining.isEmpty()) break
+                withContext(Dispatchers.Main) {
+                    var wv: WebView? = null
+                    try {
+                        val state = CompletableDeferred<Map<String, String>>()
+                        wv = WebView(appCtx)
+                        wv.settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            cacheMode = WebSettings.LOAD_NO_CACHE
+                        }
+                        val token = headers["Authorization"]?.removePrefix("Bearer ")?.replace("'", "\\'") ?: ""
+                        val arr = org.json.JSONArray(remaining).toString()
+                        val js = """
 (function(){
-  if (window.__pmDone) return;
+  if (window.__pmMap) return;
   (async function(){
     var out = {};
     var urls = $arr;
@@ -216,56 +219,53 @@ object CfBypass {
         var r = await fetch(u, {headers:{'Authorization':'Bearer $token'}});
         out[u] = await r.text();
       } catch(e) { out[u] = ''; }
-      window.__pmMap = JSON.stringify(out);
-      window.__pmCount = Object.keys(out).length;
     }));
-    window.__pmDone = true;
+    window.__pmMap = JSON.stringify(out);
   })();
 })()
 """
-                    wv.webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, u: String?) {
-                            wv.evaluateJavascript(js, null)
-                        }
-                    }
-                    wv.loadUrl(todo.first(), headers)
-                    var done = false
-                    var saved = 0
-                    repeat((waitMs / 300L).toInt().coerceAtLeast(1)) {
-                        if (done) return@repeat
-                        wv.evaluateJavascript("JSON.stringify({m:window.__pmMap||null,d:!!window.__pmDone})") { raw ->
-                            if (raw != null && raw != "null") {
-                                try {
-                                    val o = JSONObject(raw)
-                                    val mapStr = o.optString("m")
-                                    if (mapStr.length > 2) {
-                                        val inner = JSONObject(mapStr)
-                                        for (k in inner.keys()) {
-                                            val v = inner.optString(k)
-                                            if (jsonCache.containsKey(k)) continue
-                                            if (isValidApiJson(v)) {
-                                                jsonCache[k] = v
-                                                saved++
-                                            }
-                                        }
-                                    }
-                                    if (o.optBoolean("d") || todo.all { jsonCache.containsKey(it) }) {
-                                        if (!state.isCompleted) state.complete(java.util.Collections.emptyMap())
-                                    }
-                                } catch (_: Exception) {
-                                }
+                        wv.webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, u: String?) {
+                                wv.evaluateJavascript(js, null)
                             }
                         }
-                        withTimeoutOrNull(300L) { state.await() }?.let { done = true }
+                        wv.loadUrl(remaining.first(), headers)
+                        repeat((waitMs / 300L).toInt().coerceAtLeast(1)) {
+                            wv.evaluateJavascript("window.__pmMap || null") { raw ->
+                                if (raw != null && raw != "null") {
+                                    try {
+                                        val decoded = JSONObject("{\"d\":$raw}").getString("d")
+                                        val o = JSONObject(decoded)
+                                        val m = mutableMapOf<String, String>()
+                                        for (k in o.keys()) m[k] = o.optString(k)
+                                        if (!state.isCompleted) state.complete(m)
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                            }
+                            withTimeoutOrNull(300L) { state.await() }?.let { return@withContext it }
+                        }
+                        null
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "prefetchJson intento $attempt fallo: ${t.message}")
+                        null
+                    } finally {
+                        try { wv?.destroy() } catch (_: Exception) {}
                     }
-                    if (saved > 0) Log.d(TAG, "prefetchJson guardados=$saved de ${todo.size}")
-                    else Log.w(TAG, "prefetchJson sin resultados (${todo.size} urls)")
-                } catch (t: Throwable) {
-                    Log.w(TAG, "prefetchJson fallo: ${t.message}")
-                } finally {
-                    try { wv?.destroy() } catch (_: Exception) {}
+                }?.let { map ->
+                    var saved = 0
+                    for ((k, v) in map) {
+                        if (jsonCache.containsKey(k)) continue
+                        if (isValidApiJson(v)) {
+                            jsonCache[k] = v
+                            saved++
+                        }
+                    }
+                    Log.d(TAG, "prefetchJson intento $attempt guardados=$saved de ${remaining.size}")
+                    if (saved > 0) break
                 }
             }
+            Log.d(TAG, "prefetchJson total=${todo.count { jsonCache.containsKey(it) }}/${todo.size}")
         } finally {
             jsonMutex.unlock()
         }
