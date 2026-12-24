@@ -481,7 +481,26 @@ class NekowatchProvider : MainAPI() {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     val id = o.optInt("id", 0)
-                    if (id > 0 && !metaCache.containsKey(id)) metaCache[id] = o
+                    if (id <= 0) continue
+                    val prev = metaCache[id]
+                    if (prev == null) {
+                        metaCache[id] = o
+                    } else {
+                        val merged = JSONObject(prev.toString())
+                        for (k in listOf("bannerImage", "description", "posterUrl", "coverImage")) {
+                            val v = o.optString(k)
+                            if (v.isNotBlank() && merged.optString(k).isBlank()) merged.put(k, v)
+                        }
+                        for (k in listOf("averageScore", "seasonYear")) {
+                            val v = o.optInt(k, 0)
+                            if (v > 0 && merged.optInt(k, 0) <= 0) merged.put(k, v)
+                        }
+                        val g = o.optJSONArray("genres")
+                        if (g != null && g.length() > 0 && (merged.optJSONArray("genres")?.length() ?: 0) == 0) {
+                            merged.put("genres", g)
+                        }
+                        metaCache[id] = merged
+                    }
                 }
             }
             for (k in json.keys()) store(json.optJSONArray(k))
@@ -556,9 +575,9 @@ class NekowatchProvider : MainAPI() {
 
         var meta = metaCache[id]
         var metaSrc = "cache"
-        if (meta == null) {
+        if (meta == null || meta.optString("bannerImage").isBlank()) {
             loadHomeMeta()
-            meta = metaCache[id]
+            metaCache[id]?.let { meta = it }
             if (meta == null) {
                 meta = fetchAniListMeta(id)
                 metaSrc = "anilist"
@@ -707,7 +726,7 @@ class NekowatchProvider : MainAPI() {
         return null
     }
 
-    private data class StrmResolve(val masterUrl: String, val subtitles: List<Pair<String, String>>)
+    private data class StrmResolve(val masterUrl: String, val audios: Int, val subtitles: List<Pair<String, String>>)
 
     private suspend fun resolveStrmCx(aid: Int, num: Int, audio: String): StrmResolve? {
         return try {
@@ -730,11 +749,22 @@ class NekowatchProvider : MainAPI() {
                 RegexOption.DOT_MATCHES_ALL
             ).find(html)?.groupValues?.get(1) ?: return null
             val data = JSONObject(jsonStr)
-            val masterUrl = data.optString("src").trim()
-            val masterText = decodeDecimalPlaylist(masterUrl) ?: masterUrl
-            if (!masterText.startsWith("#EXTM3U")) {
-                Log.w("NekoWatch", "strm-cx master no decodificado ep=$num")
-                return null
+            val src = data.optString("src").trim()
+            val masterUrl = src
+            val masterText: String? = if (src.startsWith("http")) {
+                try {
+                    val raw = app.get(src, headers = strmHeaders, timeout = 20L).text
+                    decodeDecimalPlaylist(raw) ?: raw.takeIf { it.trimStart().startsWith("#EXTM3U") }
+                } catch (e: Exception) {
+                    Log.w("NekoWatch", "strm-cx master fetch fallo ep=$num: ${e.message}")
+                    null
+                }
+            } else {
+                decodeDecimalPlaylist(src) ?: src.takeIf { it.startsWith("#EXTM3U") }
+            }
+            if (masterText == null) {
+                Log.w("NekoWatch", "strm-cx master no decodificado ep=$num src=${src.take(50)}")
+                if (!masterUrl.startsWith("http")) return null
             }
             val tracks = data.optJSONArray("tracks")
             val subs = mutableListOf<Pair<String, String>>()
@@ -747,9 +777,9 @@ class NekowatchProvider : MainAPI() {
                 if (label.contains("Forced", true) || label.contains("SDH", true)) continue
                 subs.add(label to u)
             }
-            val audios = masterText.lines().count { it.startsWith("#EXT-X-MEDIA:TYPE=AUDIO") }
+            val audios = masterText?.lines()?.count { it.startsWith("#EXT-X-MEDIA:TYPE=AUDIO") } ?: 0
             Log.d("NekoWatch", "strm-cx ep $num ($audio): $audios audios, ${subs.size} subs ASS")
-            StrmResolve(masterUrl, subs)
+            StrmResolve(masterUrl, audios, subs)
         } catch (e: Exception) {
             Log.w("NekoWatch", "strm-cx ep $num fallo: ${e.message}")
             null
@@ -798,9 +828,8 @@ class NekowatchProvider : MainAPI() {
 
         var emitted = false
         if (strm != null) {
-            val audios = decodeDecimalPlaylist(strm.masterUrl)?.lines()
-                ?.count { it.startsWith("#EXT-X-MEDIA:TYPE=AUDIO") } ?: 0
-            callback(newExtractorLink(name, "NekoWatch [STRM.CX $audios audios]", strm.masterUrl, ExtractorLinkType.M3U8) {
+            val label = if (strm.audios > 0) "NekoWatch [STRM.CX ${strm.audios} audios]" else "NekoWatch [STRM.CX]"
+            callback(newExtractorLink(name, label, strm.masterUrl, ExtractorLinkType.M3U8) {
                 this.referer = STRM_REFERER
                 this.headers = strmHeaders
                 this.quality = Qualities.P1080.value

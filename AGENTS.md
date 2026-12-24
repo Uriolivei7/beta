@@ -6697,3 +6697,16 @@ Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Overgeared de
 
 **Estado**: versiones a **3** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente). Huella `BUILD v3 cargado - STRM.CX 15 audios + ASS`. Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NekowatchProvider:make --console=plain -q`.
 Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Overgeared EP6 → deben salir 2 links (`NekoWatch [STRM.CX 15 audios]` y `NekoWatch [FlixCloud]`) + subtítulos ASS; reproducir el STRM.CX y elegir `Spanish (Latin America)` en el botón de pistas. Logs: `adb logcat -s NekoWatch:V` → `strm-cx ep 6 (sub): 15 audios, N subs ASS`, `interceptor strm master decodificado len=...`, y en el player `Using OkHttpDataSource`.
+
+### NekowatchProvider v4 — fix STRM.CX: descargar el master antes de decodificar + banner (24 Dic 2026)
+**Log del usuario (v3 instalada)**: `BUILD v3 cargado`, `load 212888 'Overgeared' [cache]: 12 eps poster=true banner=false` (título y póster ya bien), pero `strm-cx master no decodificado ep=6` → solo se emitió `NekoWatch [FlixCloud]` (inglés/japonés) y no el link con los 15 audios.
+
+**Causa raíz**: en `resolveStrmCx` se aplicaba `decodeDecimalPlaylist(masterUrl)` al **string `src`**, que es una **URL** (`https://jadesunfrost.stormsolar.top/m/....m3u8`). El contenido decimal (`35,69,88,...` = `#EXTM3U`) es la **respuesta HTTP** de esa URL, no el `src` del JSON. La condición `if (!masterText.startsWith("#EXTM3U"))` fallaba siempre (salvo cuando el servidor manda el master ya en claro, como en Naruto).
+
+**Fix v4**:
+1. `resolveStrmCx`: si `src` empieza con `http`, se hace `GET src` con `strmHeaders` (UA Chrome/159 + Origin/Referer `https://strm.cx/`) y se decodifica la respuesta con `decodeDecimalPlaylist`; si viene ya `#EXTM3U`, se usa tal cual. Si `src` viene inline (`#EXTM3U` o decimal), se decodifica directo. Si el fetch falla, se emite igual la URL del master (el interceptor la decodifica al vuelo).
+2. `StrmResolve` incluye `audios`; el label del link es `NekoWatch [STRM.CX N audios]` (o `[STRM.CX]` si no se pudo contar).
+3. `loadHomeMeta` ahora **enriquece** los metadatos existentes (banner/description/poster/score/año/géneros) en vez de solo insertar IDs nuevos; `load()` llama a `loadHomeMeta()` si el meta en caché (p.ej. de search) no trae `bannerImage` → el detalle recupera `backgroundPosterUrl`.
+
+**Estado**: versiones a **4** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente). Huella `BUILD v4 cargado - STRM.CX descarga master + banner`. Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NekowatchProvider:make --console=plain -q`.
+Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Overgeared EP6 → esperado `strm-cx ep 6 (sub): 15 audios, N subs ASS`, `Load complete` y dos links (`NekoWatch [STRM.CX 15 audios]`, `NekoWatch [FlixCloud]`); reproducir el STRM.CX y elegir `Spanish (Latin America)` en pistas de audio.
