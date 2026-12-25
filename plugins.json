@@ -39,42 +39,6 @@
   "fileSize": 53000
  },
  {
-  "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/TvporinternetProvider.cs3",
-  "status": 1,
-  "version": 2,
-  "apiVersion": 1,
-  "name": "TVporInternet",
-  "internalName": "TvporinternetProvider",
-  "authors": [
-   "Ranita"
-  ],
-  "description": "https://www.televisiongratishd3.com/",
-  "tvTypes": [
-   "Live"
-  ],
-  "iconUrl": "https://www.tvporinternet2.com/imge/favicon.png",
-  "language": "mx",
-  "fileSize": 23000
- },
- {
-  "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/Tvporinternet2Provider.cs3",
-  "status": 1,
-  "version": 2,
-  "apiVersion": 1,
-  "name": "TVporInternet2",
-  "internalName": "Tvporinternet2Provider",
-  "authors": [
-   "Ranita"
-  ],
-  "description": "https://www.tvporinternet2.com/",
-  "tvTypes": [
-   "Live"
-  ],
-  "iconUrl": "https://www.tvporinternet2.com/imge/favicon.png",
-  "language": "mx",
-  "fileSize": 23000
- },
- {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/TvenvivoProvider.cs3",
   "status": 1,
   "version": 7,
@@ -129,26 +93,6 @@
   "iconUrl": "https://sololatino.net/images/logo.png",
   "language": "mx",
   "fileSize": 60000
- },
- {
-  "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/PlushdProvider.cs3",
-  "status": 1,
-  "version": 31,
-  "apiVersion": 1,
-  "name": "PlusHD",
-  "internalName": "PlushdProvider",
-  "authors": [
-   "Ranita"
-  ],
-  "description": "https://tioplus.app/",
-  "tvTypes": [
-   "TvSeries",
-   "Movie",
-   "Cartoon"
-  ],
-  "iconUrl": "https://tioplus.app/images/faviconhd.png",
-  "language": "mx",
-  "fileSize": 44712
  },
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/LacartoonsProvider.cs3",
@@ -514,24 +458,6 @@
   "fileSize": 20000
  },
  {
-  "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/HenaojaraProvider.cs3",
-  "status": 1,
-  "version": 1,
-  "apiVersion": 1,
-  "name": "HenaoJara",
-  "internalName": "HenaojaraProvider",
-  "authors": [
-   "Ranita"
-  ],
-  "description": "https://ww1.henaojara.net/",
-  "tvTypes": [
-   "Anime"
-  ],
-  "iconUrl": "https://ww1.henaojara.net/cdn/img/favicon.ico",
-  "language": "mx",
-  "fileSize": 20000
- },
- {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/KatanimeProvider.cs3",
   "status": 1,
   "version": 3,
@@ -546,24 +472,6 @@
    "Anime"
   ],
   "iconUrl": "https://katanime.net/favicon.ico?v=5.0.66",
-  "language": "mx",
-  "fileSize": 20000
- },
- {
-  "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/VerseriesonlineProvider.cs3",
-  "status": 1,
-  "version": 1,
-  "apiVersion": 1,
-  "name": "Veronline",
-  "internalName": "VeronlineProvider",
-  "authors": [
-   "Ranita"
-  ],
-  "description": "https://www.veronline.tax/",
-  "tvTypes": [
-   "series"
-  ],
-  "iconUrl": "https://www.veronline.tax/icon/favicon.ico",
   "language": "mx",
   "fileSize": 20000
  },
@@ -666,24 +574,6 @@
   "fileSize": 65000
  },
  {
-  "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/VecindadchProvider.cs3",
-  "status": 1,
-  "version": 1,
-  "apiVersion": 1,
-  "name": "VecindadCH",
-  "internalName": "VecindadchProvider",
-  "authors": [
-   "Ranita"
-  ],
-  "description": "Plugin con contenido de Chespirito",
-  "tvTypes": [
-   "TvSeries"
-  ],
-  "iconUrl": "https://chavodel8.com/wp-content/uploads/2024/08/cropped-ico-32x32.png",
-  "language": "mx",
-  "fileSize": 65000
- },
- {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/MhdflixProvider.cs3",
   "status": 1,
   "version": 23,
@@ -741,24 +631,6 @@
   "iconUrl": "https://donghualife.com/logo.webp?v=1",
   "language": "mx",
   "fileSize": 49063
- },
- {
-  "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/SerieslanProvider.cs3",
-  "status": 1,
-  "version": 1,
-  "apiVersion": 1,
-  "name": "SeriesLan",
-  "internalName": "SerieslanProvider",
-  "authors": [
-   "Ranita"
-  ],
-  "description": "Plugin para Series Animadas",
-  "tvTypes": [
-   "Cartoon"
-  ],
-  "iconUrl": "https://img.icons8.com/?size=200&id=v4TApvsJe1XY&format=png",
-  "language": "mx",
-  "fileSize": 65000
  },
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/AnimejaraProvider.cs3",
@@ -875,26 +747,6 @@
   "fileSize": 65000
  },
  {
-  "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/CinemacityProvider.cs3",
-  "status": 1,
-  "version": 1,
-  "apiVersion": 1,
-  "name": "CinemaCity",
-  "internalName": "CinemacityProvider",
-  "authors": [
-   "Ranita"
-  ],
-  "description": "https://cinemacity.cc/",
-  "tvTypes": [
-   "TvSeries",
-   "Movie",
-   "Cartoon"
-  ],
-  "iconUrl": "https://cinemacity.cc/templates/cinemacity/images/favicon.png",
-  "language": "mx",
-  "fileSize": 65000
- },
- {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/TeleonlineProvider.cs3",
   "status": 1,
   "version": 20,
@@ -911,25 +763,6 @@
   "iconUrl": "https://teleonline.org/wp-content/uploads/2025/12/teleonline-logo-base.png",
   "language": "mx",
   "fileSize": 24485
- },
- {
-  "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/PandramaProvider.cs3",
-  "status": 1,
-  "version": 15,
-  "apiVersion": 1,
-  "name": "Pandrama",
-  "internalName": "PandramaProvider",
-  "authors": [
-   "Ranita"
-  ],
-  "description": "https://www.pandrama.tv/",
-  "tvTypes": [
-   "AsianDrama",
-   "Movie"
-  ],
-  "iconUrl": "https://www.pandrama.tv/favicon/icon-144x144.png",
-  "language": "mx",
-  "fileSize": 65000
  },
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/Atalayas21Provider.cs3",
@@ -1059,25 +892,6 @@
    "Anime"
   ],
   "iconUrl": "https://tokianime.tv/favicon.ico",
-  "language": "mx",
-  "fileSize": 20000
- },
- {
-  "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/PeliculaTvProvider.cs3",
-  "status": 1,
-  "version": 1,
-  "apiVersion": 1,
-  "name": "PeliCulÃ³nTV",
-  "internalName": "PeliculaTvProvider",
-  "authors": [
-   "Ranita"
-  ],
-  "description": "https://peliculontv.netlify.app/",
-  "tvTypes": [
-   "Movie",
-   "TvSeries"
-  ],
-  "iconUrl": "https://img.icons8.com/?size=96&id=97192&format=png",
   "language": "mx",
   "fileSize": 20000
  },
@@ -1664,25 +1478,6 @@
    ],
    "iconUrl": "https://netnaija.film/favicon.ico",
    "language": "en",
-   "fileSize": 0
-  },
-  {
-   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/AnimelatinohdProvider.cs3",
-   "status": 1,
-   "version": 2,
-   "apiVersion": 1,
-   "name": "AnimeLatinoHD",
-   "internalName": "AnimelatinohdProvider",
-   "authors": [
-    "Ranita"
-   ],
-   "description": "https://www.animelatinohd.com/latinos",
-   "tvTypes": [
-    "Anime",
-    "AnimeMovie"
-   ],
-   "iconUrl": "https://www.animelatinohd.com/favicon.ico",
-   "language": "mx",
    "fileSize": 0
   },
   {
