@@ -564,7 +564,7 @@ class MhdflixProvider : MainAPI() {
     }
 
     private fun fixEmbedUrl(url: String): String {
-        
+
         return url
             .replaceFirst("https://hglink.to", "https://streamwish.to")
             .replaceFirst("https://swdyu.com", "https://streamwish.to")
@@ -674,6 +674,7 @@ class MhdflixProvider : MainAPI() {
                 "Referer" to url,
             )
             val reachable = java.util.Collections.synchronizedSet(mutableSetOf<Variant>())
+            val redirectReachable = java.util.Collections.synchronizedSet(mutableSetOf<Variant>())
             val redirectFallback = java.util.Collections.synchronizedSet(mutableSetOf<Variant>())
             coroutineScope {
                 resolved.map { v ->
@@ -696,7 +697,7 @@ class MhdflixProvider : MainAPI() {
                                     val tok = tr.code in 200..299 && tr.text.trimStart().startsWith("#EXTM3U")
                                     Log.d("Mhdflix-Links", "[VH-Pro] probe ${v.key} redirect -> ${tr.code} m3u8=$tok ${target.take(100)}")
                                     if (tok) {
-                                        reachable.add(Variant(v.key, target))
+                                        redirectReachable.add(Variant(v.key, target))
                                         targetOk = true
                                     }
                                 }
@@ -710,12 +711,19 @@ class MhdflixProvider : MainAPI() {
             }
             val reachableOrdered = orderedKeys.mapNotNull { k -> reachable.firstOrNull { it.key == k } }
             val toEmit = if (reachableOrdered.isNotEmpty()) {
-                reachableOrdered + orderedKeys.mapNotNull { k ->
-                    redirectFallback.firstOrNull { it.key == k && reachableOrdered.none { ready -> ready.key == k } }
-                }
+                // Si hay variantes CDN 2xx directas (p. ej. hls2), no mezclar las
+                // que redirigen a otro host (hls4 -> callistanise.com, 2004 en el player).
+                reachableOrdered
             } else {
-                Log.w("Mhdflix-Links", "[VH-Pro] ningún master responde, emitiendo todos igual")
-                resolved
+                val redirected = orderedKeys.mapNotNull { k -> redirectReachable.firstOrNull { it.key == k } } +
+                    orderedKeys.mapNotNull { k -> redirectFallback.firstOrNull { it.key == k } }
+                if (redirected.isNotEmpty()) {
+                    Log.d("Mhdflix-Links", "[VH-Pro] solo variantes redirigidas disponibles (${redirected.size})")
+                    redirected
+                } else {
+                    Log.w("Mhdflix-Links", "[VH-Pro] ningún master responde, emitiendo todos igual")
+                    resolved
+                }
             }
 
             val vidHeaders = mapOf(

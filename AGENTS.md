@@ -6820,3 +6820,19 @@ Pendiente: compilar/subir, actualizar `fileSize`, instalar y probar un episodio 
 
 **Estado**: versiones a **25** (`MhdflixProvider/build.gradle.kts` + `plugins.json`, `fileSize` sigue 65000 pendiente). Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :MhdflixProvider:make --console=plain -q`.
 Pendiente: compilar/subir, actualizar `fileSize`, instalar y repetir Doctor Who EP `69882` → esperado `[VH-Pro] trying https://minochinos.com/embed/kiyg3yy46pdd`, `probe hls4 redirect -> 200` / `emit hls4`, `VidHide custom OK` y reproducción. StreamWish (challenge) y VOE (PoW lento) quedan como extras no garantizados.
+
+## MhdflixProvider v26 — un solo master VOE + solo variantes CDN directas (25 Dic 2026)
+**Log del usuario (v25 instalada)**: `processApiLinks - found=true`, `VidHide custom OK: minochinos (2 links)` (hls2 en `acek-cdn.com` + hls4 redirigido a `callistanise.com`), `VOE directo OK: voe` (M3U8 + MP4, ALTCHA resuelto en 69 intentos/10.5 s), y **confirma que reprodujo**. Dos detalles:
+1. VOE emitía ~3 enlaces (`Voe`, `Voe`, `Voe 720p`), y el `Voe 720p` salía **solo video sin audio**.
+2. El `hls4` (destino del redirect `callistanise.com/stream/...`) daba **error 2004**; `hls2` sí reproducía.
+
+**Causas**:
+1. `MhdflixVoe.parseHtml` usa `M3u8Helper.generateM3u8(name, m3u8, ...)`, que emite **un link por cada `#EXT-X-STREAM-INF`** del master VOE; una de esas variantes no arrastra el grupo de audio → link video-only.
+2. `tryVidHideProMh` mezclaba variantes 2xx directas (`hls2` en `acek-cdn.com`) con variantes que devolvían 3xx a otro host (`hls4` → `callistanise.com`), y el usuario eligió esta última → 2004.
+
+**Fix v26**:
+1. `Extractors.kt` (`MhdflixVoe.parseHtml`): un **único** `newExtractorLink(name, name, m3u8, M3U8)` con el master completo y `referer/Origin/User-Agent`, en vez de `generateM3u8` (ExoPlayer gestiona calidades y audio nativamente). Se mantiene el enlace MP4 alternativo.
+2. `MhdflixProvider.kt` (`tryVidHideProMh`): si hay variantes **2xx directas** (p. ej. `hls2`), se emiten **solo esas**; las que redirigen a otro host (`hls4` → `callistanise.com`) solo se usan si no existe ninguna directa. Basado en el veredicto del dispositivo (hls4 = 2004, hls2 = OK), a diferencia del caso Doramasflix v11 donde hls4 sí servía.
+
+**Estado**: versiones a **26** (`MhdflixProvider/build.gradle.kts` + `plugins.json`, `fileSize` 65000 pendiente). Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :MhdflixProvider:make --console=plain -q`.
+Pendiente: compilar/subir, actualizar `fileSize`, instalar y repetir Doctor Who EP `69882` → esperado un único `Voe` (con audio) + `Voe (MP4)`, y `VidHidePro - hls2` sin el `hls4` de `callistanise.com`.
