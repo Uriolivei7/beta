@@ -6785,3 +6785,22 @@ Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Overgeared �
 
 **Fix v2**: `subRegex` restringido a `.srt`, con filtro adicional `filterNot { thumbnail | xywh }`, y label limpio `lang` (antes `"$lang (SRT)"`). Versiones a **2** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente); huella `BUILD v2 cargado - solo SRT, sin thumbnail VTT`. Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle.** Comando: `.\gradlew.bat :PrincesastvProvider:make --console=plain -q`.
 Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Barbie → en subtítulos solo debe salir `Español latino` (texto SRT real), sin la entrada `jpg#xywh=...`.
+
+## MhdflixProvider v24 — dominio activo ww2.mhdflix.com (25 Dic 2026)
+**Reporte del usuario**: sospecha que Mhdflix cambió de URL y sugiere `https://ww2.mhdflix.com/`.
+
+**Verificado en vivo (PC, mismos endpoints)**:
+| URL | curl (UA `curl`) | UA Chrome/146 |
+|---|---|---|
+| `https://ww1.mhdflix.com/` | **403 `Cf-Mitigated: challenge`** (4993 B) | 200 |
+| `https://ww1.mhdflix.com/api/links?id=69843&type=episode` | **403 challenge** (5162 B) | 200 |
+| `https://mhdflix.com/` | 200 → redirige a `https://ww2.mhdflix.com/` | idem |
+| `https://ww2.mhdflix.com/` | **200** (1 053 507 B) | 200 (1 053 076 B) |
+| `https://ww2.mhdflix.com/api/links?id=69843&type=episode` | **200** (710 B, mismos 3 enlaces: minochinos, hglink, …) | 200 |
+| `https://ww2.mhdflix.com/cdn/favicon.ico` | **200** (4286 B) | 200 |
+
+Ambos hosts sirven el mismo contenido/API, pero **`ww1` desafía a clientes con huella no-Chrome (OkHttp en el dispositivo)** mientras `ww2` pasa limpio. El dominio canónico al que redirige `mhdflix.com` es `ww2`.
+
+**Fix v24**: `mainUrl` en `MhdflixProvider.kt` de `https://ww1.mhdflix.com` → `https://ww2.mhdflix.com`; `description` e `iconUrl` de la entrada `MhdflixProvider` en `plugins.json` actualizados a `ww2`; versión 23 → **24** en `build.gradle.kts` y `plugins.json` (`fileSize` sigue 65000 pendiente de regenerar). Toda la lógica (extractores VOE/StreamWish/VidHide/Uqload, solver ALTCHA, WebView) permanece intacta.
+Compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :MhdflixProvider:make --console=plain -q`.
+Pendiente: compilar/subir, actualizar `fileSize`, instalar y probar un episodio (p. ej. `69843`) confirmando `links` HTTP 200 en `ww2`. Nota: el working tree de `plugins.json` tiene 81 entradas (el usuario actualizó `fileSize` de PrincesasTV=22000, BlogDePelis=18000, AnimeOnsen=73000); no se tocaron otras entradas.

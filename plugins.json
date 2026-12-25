@@ -576,21 +576,21 @@
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/MhdflixProvider.cs3",
   "status": 1,
-  "version": 23,
+  "version": 24,
   "apiVersion": 1,
   "name": "MHDFLIX",
   "internalName": "MhdflixProvider",
   "authors": [
    "Ranita"
   ],
-  "description": "https://ww1.mhdflix.com/",
+  "description": "https://ww2.mhdflix.com/",
   "tvTypes": [
    "TvSeries",
    "Movie",
    "Anime",
    "AsianDrama"
   ],
-  "iconUrl": "https://ww1.mhdflix.com/cdn/favicon.ico",
+  "iconUrl": "https://ww2.mhdflix.com/cdn/favicon.ico",
   "language": "mx",
   "fileSize": 65000
  },
@@ -984,7 +984,7 @@
   ],
   "iconUrl": "https://www.princesastv.org/wp-content/uploads/2026/11/princesastv-favicon-512-150x150.png",
   "language": "mx",
-  "fileSize": 0
+  "fileSize": 22000
  },
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/FuegoCineProvider.cs3",

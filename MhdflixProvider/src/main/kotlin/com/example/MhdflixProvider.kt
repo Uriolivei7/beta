@@ -32,7 +32,7 @@ class MhdflixProvider : MainAPI() {
         var pluginContext: Context? = null
     }
 
-    override var mainUrl = "https://ww1.mhdflix.com"
+    override var mainUrl = "https://ww2.mhdflix.com"
     override var name = "MHDFLIX"
     override val hasMainPage = true
     override var lang = "mx"
