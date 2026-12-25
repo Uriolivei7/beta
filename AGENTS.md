@@ -6777,3 +6777,11 @@ Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Overgeared �
 
 ### Pendiente en dispositivo
 - Compilar, subir `.cs3`, actualizar `fileSize`, instalar y probar: home (4 filas), búsqueda `moana`, abrir Barbie (título + póster + sinopsis), reproducir opción "Español latino" y subtítulos. Logs: `adb logcat -s PrincesasTV:V` → `loadLinks emitidos=N opciones=3 origin=paulinito.com`.
+
+### PrincesastvProvider v2 — excluir thumbnail VTT de subtítulos (25 Dic 2026)
+**Reporte del usuario (v1 instalada)**: todo bien (home/search/detalle/3 links por idioma), pero en la lista de subtítulos aparece `79af9a53...jpg#xywh=960,67,120,67` (números raros) en vez de texto.
+
+**Causa raíz**: el embed de `paulinito.com` trae tres `file`: `video.m3u8`, `*.srt` (SRT real con diálogos en español, verificado: "MUNDO REAL", "En mi mundo rosa al despertar"...) y `thumbnail.vtt` (WebVTT de miniaturas con `#xywh=` sobre `.jpg`). `subRegex` aceptaba `.srt` **y** `.vtt`, así que emitía el thumbnail como subtítulo.
+
+**Fix v2**: `subRegex` restringido a `.srt`, con filtro adicional `filterNot { thumbnail | xywh }`, y label limpio `lang` (antes `"$lang (SRT)"`). Versiones a **2** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente); huella `BUILD v2 cargado - solo SRT, sin thumbnail VTT`. Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle.** Comando: `.\gradlew.bat :PrincesastvProvider:make --console=plain -q`.
+Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Barbie → en subtítulos solo debe salir `Español latino` (texto SRT real), sin la entrada `jpg#xywh=...`.

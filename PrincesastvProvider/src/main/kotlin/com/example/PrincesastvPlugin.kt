@@ -8,7 +8,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class PrincesastvPlugin : Plugin() {
     override fun load(context: Context) {
-        Log.i("PrincesasTV", "BUILD v1 cargado - DooPlay + paulinito")
+        Log.i("PrincesasTV", "BUILD v2 cargado - solo SRT, sin thumbnail VTT")
         registerMainAPI(PrincesastvProvider())
     }
 }

@@ -25,7 +25,7 @@ class PrincesastvProvider : MainAPI() {
     private val paulinitoReferer = "https://paulinito.com/"
     private val streamHeaders = mapOf("User-Agent" to UA, "Referer" to paulinitoReferer)
     private val masterRegex = Regex("""["']file["']\s*:\s*["']([^"']+\.m3u8[^"']*)["']""", RegexOption.IGNORE_CASE)
-    private val subRegex = Regex("""["']file["']\s*:\s*["']([^"']+\.(?:srt|vtt)[^"']*)["']""", RegexOption.IGNORE_CASE)
+    private val subRegex = Regex("""["']file["']\s*:\s*["']([^"']+\.srt[^"']*)["']""", RegexOption.IGNORE_CASE)
     private val promoRegex = Regex(
         """(?i)^\s*(?:disfruta|ver|puedes ver)\s+.*?\ben\s+espa[ñn]ol\s+latino\b\.?\s*"""
     )
@@ -40,10 +40,10 @@ class PrincesastvProvider : MainAPI() {
     }
 
     override val mainPage = mainPageOf(
+        "catalogo" to "Catálogo",
         "populares" to "Populares",
         "barbie" to "Barbie",
-        "princesas" to "Princesas",
-        "catalogo" to "Catálogo"
+        "princesas" to "Princesas"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
@@ -169,11 +169,13 @@ class PrincesastvProvider : MainAPI() {
                 })
                 emitted++
             }
-            subRegex.findAll(embedHtml).map { it.groupValues[1] }.distinct().forEach { subUrl ->
-                subtitleCallback(newSubtitleFile("$lang (SRT)", subUrl) {
-                    this.headers = streamHeaders
-                })
-            }
+            subRegex.findAll(embedHtml).map { it.groupValues[1] }.distinct()
+                .filterNot { it.contains("thumbnail", true) || it.contains("xywh", true) }
+                .forEach { subUrl ->
+                    subtitleCallback(newSubtitleFile(lang, subUrl) {
+                        this.headers = streamHeaders
+                    })
+                }
         }
         Log.d(tag, "loadLinks emitidos=$emitted opciones=${options.size} origin=paulinito.com")
         return emitted > 0
