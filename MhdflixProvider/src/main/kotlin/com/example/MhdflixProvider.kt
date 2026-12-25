@@ -564,13 +564,10 @@ class MhdflixProvider : MainAPI() {
     }
 
     private fun fixEmbedUrl(url: String): String {
+        
         return url
-            .replaceFirst("https://minochinos.com", "https://vidhidepro.com")
             .replaceFirst("https://hglink.to", "https://streamwish.to")
             .replaceFirst("https://swdyu.com", "https://streamwish.to")
-            .replaceFirst("https://mivalyo.com", "https://vidhidepro.com")
-            .replaceFirst("https://dinisglows.com", "https://vidhidepro.com")
-            .replaceFirst("https://dhtpre.com", "https://vidhidepro.com")
             .replaceFirst("https://bysedikamoum.com", "https://filemoon.sx")
             .replaceFirst("https://filemoon.link", "https://filemoon.sx")
     }
@@ -595,7 +592,9 @@ class MhdflixProvider : MainAPI() {
 
     private fun isVidHideFamily(url: String): Boolean {
         val h = try { java.net.URL(url).host.lowercase() } catch (_: Exception) { "" }
-        return h.contains("vidhide") || h.contains("filelions")
+        return h.contains("vidhide") || h.contains("filelions") ||
+            h.contains("minochinos") || h.contains("mivalyo") ||
+            h.contains("dinisglows") || h.contains("dhtpre") || h.contains("morencius")
     }
 
     private fun parseHlsLinksMap(unpacked: String): Map<String, String> {
@@ -662,7 +661,9 @@ class MhdflixProvider : MainAPI() {
             val resolved = orderedKeys.mapNotNull { key ->
                 var u = linksMap[key] ?: return@mapNotNull null
                 if (u.startsWith("//")) u = "https:$u"
-                if (u.startsWith("/")) u = "https://vidhidepro.com$u"
+                val embedOrigin = Regex("""^(https?://[^/]+)""").find(url)?.groupValues?.get(1)
+                    ?: "https://vidhidepro.com"
+                if (u.startsWith("/")) u = "$embedOrigin$u"
                 if (!u.startsWith("http")) return@mapNotNull null
                 Variant(key, u)
             }

@@ -6804,3 +6804,19 @@ Ambos hosts sirven el mismo contenido/API, pero **`ww1` desafía a clientes con 
 **Fix v24**: `mainUrl` en `MhdflixProvider.kt` de `https://ww1.mhdflix.com` → `https://ww2.mhdflix.com`; `description` e `iconUrl` de la entrada `MhdflixProvider` en `plugins.json` actualizados a `ww2`; versión 23 → **24** en `build.gradle.kts` y `plugins.json` (`fileSize` sigue 65000 pendiente de regenerar). Toda la lógica (extractores VOE/StreamWish/VidHide/Uqload, solver ALTCHA, WebView) permanece intacta.
 Compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :MhdflixProvider:make --console=plain -q`.
 Pendiente: compilar/subir, actualizar `fileSize`, instalar y probar un episodio (p. ej. `69843`) confirmando `links` HTTP 200 en `ww2`. Nota: el working tree de `plugins.json` tiene 81 entradas (el usuario actualizó `fileSize` de PrincesasTV=22000, BlogDePelis=18000, AnimeOnsen=73000); no se tocaron otras entradas.
+
+## MhdflixProvider v25 — conservar espejo VidHide (minochinos) (25 Dic 2026)
+**Log del usuario (v24 instalada)**: `ww2.mhdflix.com` funcionó de punta a punta — 4 filas ×25, búsqueda 12 resultados, `load` con temporadas/episodios (283 y 161 eps), `/api/links?id=69882` 200 con 3 enlaces (`minochinos`, `hglink`, `voe`) — pero `processApiLinks - found=false`.
+
+**Diagnóstico de los 3 enlaces (verificado en vivo)**:
+1. `minochinos.com/embed/kiyg3yy46pdd` → **200, 16578 B, packer Dean Edwards (base=36, count=546)** con `var links={"hls4":"/stream/...","hls2":"https://...acek-cdn.com/..."}`. El provider lo reescribía a `https://vidhidepro.com/embed/kiyg3yy46pdd` → **404** (`[VH-Pro] HTTP 404`, `evalStart=-1`). Mismo bug ya resuelto en SoloLatino v40 / Danimados v16: el host canónico vidhidepro está caído mientras el espejo sirve el player.
+2. `hglink.to/e/d2gtekyhani6` → reescrito a `streamwish.to`, ambos 452 B `Loading...` (challenge JS) → `[SW] emitted=0`.
+3. `voe.sx/e/tecwrjpsh5zs` → mirror `brittanytotalunder.com`, ALTCHA PoW **timeout 45 s / 20 s** (`[Voe] ALTCHA error: Timed out waiting...`).
+
+**Fix v25**:
+1. `fixEmbedUrl` ya **no** reescribe los espejos VidHide (`minochinos`, `mivalyo`, `dinisglows`, `dhtpre`) a `vidhidepro.com`: conserva el host original (patrón SoloLatino v40).
+2. `isVidHideFamily` reconoce `minochinos|mivalyo|dinisglows|dhtpre|morencius`.
+3. `tryVidHideProMh` resuelve las rutas relativas `/stream/...` contra el **origen del embed** (`https://minochinos.com`), no contra `vidhidepro.com`; el probe con `allowRedirects=false` + `Location` y `redirectFallback` ya resuelve hls4 al CDN final.
+
+**Estado**: versiones a **25** (`MhdflixProvider/build.gradle.kts` + `plugins.json`, `fileSize` sigue 65000 pendiente). Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :MhdflixProvider:make --console=plain -q`.
+Pendiente: compilar/subir, actualizar `fileSize`, instalar y repetir Doctor Who EP `69882` → esperado `[VH-Pro] trying https://minochinos.com/embed/kiyg3yy46pdd`, `probe hls4 redirect -> 200` / `emit hls4`, `VidHide custom OK` y reproducción. StreamWish (challenge) y VOE (PoW lento) quedan como extras no garantizados.
