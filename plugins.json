@@ -1155,6 +1155,24 @@
   "fileSize": 0
  },
  {
+  "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/PrincesastvProvider.cs3",
+  "status": 1,
+  "version": 1,
+  "apiVersion": 1,
+  "name": "PrincesasTV",
+  "internalName": "PrincesastvProvider",
+  "authors": [
+   "Ranita"
+  ],
+  "description": "https://www.princesastv.org/",
+  "tvTypes": [
+   "Movie"
+  ],
+  "iconUrl": "https://www.princesastv.org/favicon.ico",
+  "language": "mx",
+  "fileSize": 0
+ },
+ {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/FuegoCineProvider.cs3",
   "status": 1,
   "version": 1,

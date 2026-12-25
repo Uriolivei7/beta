@@ -6724,3 +6724,56 @@ Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Overgeared EP
 
 **Estado**: versiones a **5** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente). Huella `BUILD v5 cargado - sinopsis desde AniList/well-known`. Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NekowatchProvider:make --console=plain -q`.
 Pendiente: compilar/subir, actualizar `fileSize`, instalar y abrir Overgeared → esperado `load 212888 'Overgeared' [cache]: 12 eps poster=true banner=true plot=true` y sinopsis visible. Si sale `plot=false`, revisar en log si aparece `AniList meta 212888 fallo:` (red/IP bloqueando graphql.anilist.co) para valorar otro respaldo.
+
+## PrincesasTV (princesastv.org) — evaluación de factibilidad (25 Dic 2026)
+
+**Veredicto: FACTIBLE**, muy sencillo y reutiliza el patrón ya verificado de `BlogdepelisProvider` (DooPlay + `paulinito.com` + CDN `*.9bg.net`), sin los problemas de BANDWIDTH de BlogDePelis.
+
+### Arquitectura verificada en vivo (PC)
+| Parte | Resultado |
+|---|---|
+| `GET /` | **200**, 211 KB, sin challenge (`server: cloudflare` = CDN, no WAF), `x-powered-by: JUICY CODES`, WordPress + tema DooPlay `ptv-estudio` |
+| Tarjetas | `<article class="pc-card" data-card data-group data-views data-year data-title>` con `a[href=/pelicula/{slug}/]` e `img[src,alt]` (~87 por página) |
+| Catálogo | `/pelicula/` (87 cards + paginación `/page/N/`), colecciones `/?coleccion=barbie|princesas|lista|populares#catalogo` |
+| Búsqueda | `<form action="/" method="get"><input name="s"><input name="post_type" value="movies">` → `/?s=moana&post_type=movies` 200, 87 cards (incluye `moana` ×9): **el tema no filtra del todo**, habrá que filtrar localmente por `data-title`/título (patrón VerAnime) |
+| Detalle `/pelicula/barbie/` | 200, `h1` = `Barbie`, `og:image` = póster, `og:description` = sinopsis con prefijo promocional ("Disfruta Barbie (2023) en español latino ..."), opciones `li.dooplay_player_option` (`data-post='730'`, `data-type='movie'`, `data-nume='1'|'2'|'3'` = Inglés/Francés/Español, más `trailer` de YouTube) |
+| AJAX | `POST /wp-admin/admin-ajax.php` form `action=doo_player_ajax&post=730&nume=3&type=movie` + `Referer: https://www.princesastv.org/pelicula/barbie/` → `{"embed_url":"https://paulinito.com/player/gLiX6qSf0NLJgQQ/","type":"iframe"}` (mismo para nume 1/2) |
+| Embed paulinito | `GET https://paulinito.com/player/{id}/` con **`Referer: https://www.princesastv.org/`** → 200, 2903 B, `sources:[{"file":"https://spark.9bg.net/.../video.m3u8"}, ...]` + `.srt` + `thumbnail.vtt` (con `Referer: https://paulinito.com/` o sin él → 403) |
+| CDN `spark.9bg.net` | `Referer: https://paulinito.com/` → **200**, master 282 B, `BANDWIDTH=625000,779000,1775000,1395000` (normales, **sin** el bug x1000 de BlogDePelis); con `Referer: https://www.princesastv.org/` o sin Referer → **404** |
+
+### Implementación propuesta (si el usuario la aprueba)
+- `mainUrl = "https://www.princesastv.org"`, `tvTypes = ["Movie"]`, `language = "es"`, sin Cloudflare/WebView/secretos.
+- `getMainPage`: filas por colección (`populares`, `barbie`, `princesas`, `/pelicula/` paginado) desde `article.pc-card`, URLs absolutas `$mainUrl/pelicula/{slug}/`.
+- `search`: `/?s=<q>&post_type=movies` + filtro local de relevancia por `data-title`/título.
+- `load`: `newMovieLoadResponse` con `h1`/`og:title`, `og:image`, sinopsis limpiada (quitar "Disfruta … en español latino"), año de `data-year`, trailer de `player-option-trailer`.
+- `loadLinks`: `li.dooplay_player_option` (salto `trailer`) → `POST admin-ajax.php` con `Referer` de la ficha → `embed_url` paulinito → `GET embed` con `Referer: $mainUrl/` → `file` `.m3u8` + subtítulos `.srt` → `newExtractorLink(name, "$name [Idioma]", master, M3U8)` con `referer = "https://paulinito.com/"` y `headers = UA + Referer` (CS3 aplica a master/variantes/segmentos), `source = name`. Idioma del `span.title` del botón.
+- Sin interceptor de video (BANDWIDTH normal, CDN con headers en el link).
+
+**Estado**: solo evaluación; **no se creó el módulo**. Pendiente decisión del usuario.
+
+## PrincesastvProvider — Plugin nuevo (25 Dic 2026 v1)
+
+**Origen**: evaluación de `https://www.princesastv.org/` (ver sección anterior); WordPress + DooPlay (`ptv-estudio`, `dooplayer`), sin Cloudflare challenge, mismo backend que `BlogdepelisProvider` (`paulinito.com` + CDN `*.9bg.net`).
+
+### Arquitectura implementada
+- `mainUrl = "https://www.princesastv.org"`, `name = "PrincesasTV"`, `language = "es"`, `tvTypes = ["Movie"]`, `hasMainPage = true`, `hasDownloadSupport = false`.
+- `getMainPage`: 4 filas del `mainPageOf` — `Populares`, `Barbie`, `Princesas` (filtro client-side por `data-group` sobre el home `/`, barbie=17 / princesas=31) y `Catálogo` (`/pelicula/` y `/pelicula/page/N/`, 87 cards, `hasNext` por >=24).
+- `search`: `/?s=<q>&post_type=movies` + filtro local por tokens con `fold` de acentos y tolerancia a plural (moana → 3 de 87).
+- `load`: `h1` / `og:title`, `og:image`, año `(2023)` del `og:title`, sinopsis `og:description` limpiada con `promoRegex` (quita `Disfruta <título> (YYYY) en español latino` → "Una historia llena de fantasía...").
+- `loadLinks`: `li.dooplay_player_option` (salta `trailer`) → `POST /wp-admin/admin-ajax.php` (`action=doo_player_ajax`, `post/nume/type`, `Referer` de la ficha, `X-Requested-With: XMLHttpRequest`) → `embed_url` `https://paulinito.com/player/{id}/` → `GET embed` con `Referer: https://www.princesastv.org/` → regex `"file": "...m3u8"` y `.srt`/`.vtt` → `newExtractorLink(name, "$name [$lang]", master, M3U8)` con `referer = "https://paulinito.com/"`, `headers = UA + Referer paulinito` y `source = name` (CS3 aplica headers a master/variantes/segmentos); subtítulos SRT con los mismos headers. Idioma del `span.title` (Inglés/Francés/Español latino).
+- **Sin `getVideoInterceptor`**: BANDWIDTH del CDN `spark.9bg.net` es normal (625k–1775k), no requiere saneado a diferencia de BlogDePelis. Sin WebView ni secretos.
+
+### Archivos
+- `PrincesastvProvider/build.gradle.kts` (v1)
+- `PrincesastvProvider/src/main/AndroidManifest.xml`
+- `PrincesastvProvider/src/main/kotlin/com/example/PrincesastvPlugin.kt` (huella `BUILD v1 cargado - DooPlay + paulinito`)
+- `PrincesastvProvider/src/main/kotlin/com/example/PrincesastvProvider.kt`
+- `plugins.json`: entrada `PrincesasTV`/`PrincesastvProvider` v1 (`fileSize: 0` pendiente; 92 entradas, JSON válido)
+
+### Verificación offline
+- Compilación Kotlin aislada (jvm-target 11): **0 errores**.
+- Flujo verificado en vivo: home/grupos, búsqueda filtrada, AJAX nume=1/2/3 → embeds paulinito, embed con `Referer: www.princesastv.org/` → `spark.9bg.net/.../video.m3u8` + `.srt` (CDN 200 solo con `Referer: https://paulinito.com/`).
+- **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :PrincesastvProvider:make --console=plain -q`.
+
+### Pendiente en dispositivo
+- Compilar, subir `.cs3`, actualizar `fileSize`, instalar y probar: home (4 filas), búsqueda `moana`, abrir Barbie (título + póster + sinopsis), reproducir opción "Español latino" y subtítulos. Logs: `adb logcat -s PrincesasTV:V` → `loadLinks emitidos=N opciones=3 origin=paulinito.com`.
