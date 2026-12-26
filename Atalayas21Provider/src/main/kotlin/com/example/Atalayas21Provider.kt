@@ -339,8 +339,9 @@ class Atalayas21Provider : MainAPI() {
                 true
             }
             cleanUrl.contains("youtube.com") || cleanUrl.contains("youtu.be") -> {
-                Log.d(TAG, "handleVideoUrl: YouTube -> using loadExtractor for YouTube")
-                return loadExtractor(cleanUrl, data, subtitleCallback, callback)
+
+                Log.d(TAG, "handleVideoUrl: YouTube omitido (no reproducible en CloudStream)")
+                return false
             }
             cleanUrl.contains("ok.ru") -> {
                 Log.d(TAG, "handleVideoUrl: ok.ru -> trying native extractor first")
@@ -351,7 +352,16 @@ class Atalayas21Provider : MainAPI() {
                 Log.d(TAG, "handleVideoUrl: ok.ru -> trying custom ok.ru extractor")
                 return tryOkruExtractor(cleanUrl, data, subtitleCallback, callback)
             }
-            cleanUrl.contains("vk.com") || cleanUrl.contains("vimeo.com") || cleanUrl.contains("dailymotion.com") -> {
+            cleanUrl.contains("vk.com") || cleanUrl.contains("vkvideo.ru") -> {
+                
+                val fixed = cleanUrl
+                    .replaceFirst("https://m.vk.com/", "https://vkvideo.ru/")
+                    .replaceFirst("https://www.vk.com/", "https://vkvideo.ru/")
+                    .replaceFirst("https://vk.com/", "https://vkvideo.ru/")
+                if (fixed != cleanUrl) Log.d(TAG, "handleVideoUrl: vk.com -> vkvideo.ru")
+                return loadExtractor(fixed, data, subtitleCallback, callback)
+            }
+            cleanUrl.contains("vimeo.com") || cleanUrl.contains("dailymotion.com") -> {
                 Log.d(TAG, "handleVideoUrl: other known host, using loadExtractor")
                 return loadExtractor(cleanUrl, data, subtitleCallback, callback)
             }

@@ -345,7 +345,7 @@ private suspend fun parseVoeHtml(
     var emitted = false
     if (m3u8 != null) {
         Log.d(DANI_TAG, "[Voe] Found M3U8: ${m3u8.take(100)}")
-        
+
         callback.invoke(
             newExtractorLink("Danimados", "Danimados [Voe]", m3u8, ExtractorLinkType.M3U8) {
                 this.referer = "$pageOrigin/"
@@ -1001,6 +1001,18 @@ internal suspend fun tryByseHttpDanimados(
     return try {
         val site = runCatching { "https://${java.net.URI(parent).host}" }.getOrDefault("https://danimados.cc")
         Log.d(DANI_TAG, "[Byse] flujo HTTP (site=$site) $embedUrl")
+        val embedPage = try {
+            app.get(
+                embedUrl,
+                headers = mapOf("User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36", "Referer" to parent),
+                timeout = 15L
+            ).text
+        } catch (_: Exception) { "" }
+        val deadRegex = Regex("""(?i)(video\s+(?:record\s+)?(?:not\s+found|missing)|file\s+not\s+found|no\s+encontrado|404\s+not\s+found)""")
+        if (deadRegex.containsMatchIn(embedPage)) {
+            Log.w(DANI_TAG, "[Byse] video no encontrado en origen, omitido: $embedUrl")
+            return false
+        }
         val sources = ByseHttpExtractor().extract(embedUrl, parent, site)
         var found = false
         for (s in sources) {

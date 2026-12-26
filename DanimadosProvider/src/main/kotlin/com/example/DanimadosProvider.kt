@@ -356,7 +356,13 @@ class DanimadosProvider : MainAPI() {
                 when {
                     videoUrl.contains("byse") || videoUrl.contains("4meplayer.pro") -> {
                         Log.d("Danimados", "loadLinks Byse -> flujo HTTP")
-                        tryByseHttpDanimados(videoUrl, data, subtitleCallback, callback)
+                        val ok = tryByseHttpDanimados(videoUrl, data, subtitleCallback, callback)
+                        if (!ok) {
+
+                            Log.w("Danimados", "loadLinks Byse sin fuentes, omitiendo embed")
+                            continue
+                        }
+                        true
                     }
 
                     videoUrl.contains("callistanise.com") || videoUrl.contains("minochinos.com") ||

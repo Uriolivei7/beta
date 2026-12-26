@@ -6874,3 +6874,32 @@ Pendiente: compilar/subir, instalar y confirmar que ya no aparece el preview de 
 
 **Estado**: versiones a **17** (`DanimadosProvider/build.gradle.kts` + `plugins.json`, `fileSize` 20000 pendiente de regenerar). Compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :DanimadosProvider:make --console=plain -q`.
 Pendiente: compilar/subir, actualizar `fileSize`, instalar y probar un episodio con VOE → debe salir un único `Danimados [Voe]` con audio + `Danimados [Voe (MP4)]`, sin el `720p` mudo.
+
+## DanimadosProvider v18 — omitir embeds Byse muertos (26 Dic 2026)
+**Reporte del usuario**: en Danimados aparece un enlace Byse que **ni en la web reproduce** ("video no encontrado"); el plugin lo emite igual y falla.
+
+**Causa probable (código)**: `loadLinks` trataba el embed Byse con `tryByseHttpDanimados`, pero si esta devolvía `false` el flujo **continuaba** a `loadExtractor(videoUrl, ...)` y al fallback directo de `unpackPackedJs`/candidatos `.m3u8`, que puede emitir un enlace aunque el video esté borrado en el backend Byse. Además `ByseHttpExtractor.extract()` iba directo a `/api/videos/access/challenge` sin revisar el mensaje "video no encontrado" del embed.
+
+**Fix v18**:
+1. `tryByseHttpDanimados`: antes de `ByseHttpExtractor().extract`, hace GET al embed y si el texto contiene `video not found`, `video record missing`, `file not found`, `no encontrado` o `404 not found` → log `[Byse] video no encontrado en origen, omitido` y retorna `false`.
+2. `DanimadosProvider.loadLinks`: en la rama Byse, si `tryByseHttpDanimados` devuelve `false`, hace `continue` (fail-closed) en vez de caer a `loadExtractor`/fallback directo, impidiendo enlaces falsos de un embed muerto. Los Byse vivos (con sources) se emiten igual.
+3. Incluye el fix v17 de VOE (un único master, sin `720p` sin audio).
+
+**Estado**: versiones a **18** (`DanimadosProvider/build.gradle.kts` + `plugins.json`, `fileSize` 20000 pendiente). Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :DanimadosProvider:make --console=plain -q`.
+Pendiente: compilar/subir, instalar y abrir el episodio con Byse muerto → debe desaparecer el enlace Byse (log `[Byse] video no encontrado en origen` o `loadLinks Byse sin fuentes`). Si sigue apareciendo, pedir las líneas `Danimados` de `loadLinks Byse` / `[Byse]` para identificar qué rama lo emite.
+
+## Atalayas21Provider v3 — omitir YouTube, conservar OK.ru / VK (26 Dic 2026)
+**Reporte del usuario**: en "Superlibro Clásico" y "Superlibro moderno" los enlaces son de YouTube y no se reproducen en CloudStream; las demás series sí podrían reproducirse por ser OK.ru o variantes VK/OK.ru.
+
+**Verificado en vivo (PC)**:
+- `/api/search-advanced.php?query=superlibro&lang=es` → id **87** "Superlibro Clásico" (50 eps) e id **37** "Super Libro" (68 eps).
+- `/api/episodios.php?serie_id=87&limit=3` → `video_url = https://www.youtube.com/watch?v=...` (igual para serie 37).
+- `/api/episodios.php?serie_id=54&limit=3` (Reyes) → `video_url = https://ok.ru/video/7036687878767`.
+- Muestreo de 500 episodios: **475 `www.youtube.com`, 25 `ok.ru`**, sin `vk.com` en ese bloque.
+
+**Fix v3**:
+1. `handleVideoUrl`: los enlaces `youtube.com`/`youtu.be` ya **no se envían a `loadExtractor`**; se omiten con log `handleVideoUrl: YouTube omitido (no reproducible en CloudStream)` y `return false` → esas dos series darán "enlaces no encontrados" en vez de un link que falla, mientras las de OK.ru siguen funcionando con `loadExtractor` + `tryOkruExtractor`.
+2. Rama VK nueva: normaliza `vk.com`/`m.vk.com`/`www.vk.com` → `vkvideo.ru` antes de `loadExtractor`, porque `VkExtractor.mainUrl = https://vkvideo.ru` y `vk.com` nunca matchea (patrón `fixEmbedHost` del repo).
+
+**Estado**: versiones a **3** (`Atalayas21Provider/build.gradle.kts` + `plugins.json`, `fileSize` 20000 pendiente). Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :Atalayas21Provider:make --console=plain -q`.
+Pendiente: compilar/subir, actualizar `fileSize`, instalar y probar (1) Superlibro Clásico/Super Libro → sin link YouTube falso, (2) Reyes u otra serie OK.ru → `Ok.ru` reproduce. Si aparece un episodio VK, confirmar que el nombre sale `Vk` tras la normalización.
