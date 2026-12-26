@@ -6970,3 +6970,36 @@ Pendiente: compilar/subir, actualizar `fileSize`, instalar y reproducir Milagros
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y probar el episodio que daba 1004. Esperado: `API master id=... variants=0 brokenCdn=true` → se descarta y no se emite link roto (o se emite el WEB si tiene variantes), sin `1004`. Si el **subtítulo** sigue dando 1004 en un vídeo que sí reproduce, capturar las líneas `CS3IPlayer`/`ExoPlayer`/`playerError` y `Netmirror` around `subscdn.top` para identificar la pista concreta (se sospecha del `#EXTINF:99999.0` del playlist de subtítulos HLS o de una pista con caracteres en la URI, p. ej. `hi.[CC].m3u8`).
+
+## NetflixmirrorProvider — 1004 solo en Netflix: recortar pistas de audio del master (26 Dic 2026 v50)
+
+**Log del dispositivo (v49)**: `API master id=83075587 variants=2 brokenCdn=false len=3142` y `master reparado len=3142->3140` para **Netflix**; el mismo episodio en **PrimeVideo** (`0T3GKJ8V7MLIT6T60WQJGEY6CA`, `variants=1`, len≈1957) **sí reproduce**, mientras Netflix sigue dando `ERROR_CODE_FAILED_RUNTIME_CHECK (1004)`.
+
+**Diferencia verificada en vivo entre ambos masters**:
+- Netflix (`nf`): **13 `#EXT-X-MEDIA:TYPE=AUDIO`** (`s23.nm-cdn9.top/files/<id>/a/N/N.m3u8`, una `DEFAULT=YES` = English) + 5 `#EXT-X-MEDIA:TYPE=SUBTITLES` (`subscdn.top`, sin `DEFAULT=YES`) + 2 `#EXT-X-STREAM-INF` con `AUDIO="aac",SUBTITLES="subs"`. El segmento de la variante 720p es TS con video H.264 (0x1b) y **sin audio** (el audio viene solo de las renditions separadas).
+- PrimeVideo (`pv`): **0 renditions de audio** (audio muxado en el segmento) + 9 `#EXT-X-MEDIA:TYPE=SUBTITLES` (`pv.subscdn.top`) + 1 `#EXT-X-STREAM-INF` con `SUBTITLES="subs"` (sin `AUDIO=`).
+- Los 20 URIs del master `nf` (13 audios + 5 subs + 2 variantes) responden **200 `#EXT...`** con los headers del interceptor; los 5 `.vtt` son WebVTT válidos. No hay ningún enlace roto ni 403.
+
+**Hipótesis**: media3 1.9.3 / CS3 falla un runtime check al preparar un master con 13 pistas de audio separadas (el de PrimeVideo, que sí reproduce, no declara ninguna).
+
+**Fix v50 (`Utils.kt`, `repairNetmirrorMaster`)**: cuando un master declara **más de 4 `#EXT-X-MEDIA:TYPE=AUDIO`**, se conserva únicamente la `DEFAULT=YES` (o la primera si no hay default) y se eliminan las demás; se mantiene `AUDIO="aac"` en `#EXT-X-STREAM-INF` y **todos los subtítulos intactos**. Sin cambios en PrimeVideo (0 renditions de audio). Log `master audio renditions recortadas N->1`.
+Versiones **50** en `NetflixmirrorProvider/build.gradle.kts` + `plugins.json`; `fileSize` sigue 53000 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v50 y reproducir The Chosen en Netflix (el mismo episodio que funcionaba en PrimeVideo). Esperado: `master audio renditions recortadas 13->1` y reproducción con audio + subtítulos. Si sigue 1004, **hace falta el bloque `playerError` / `ExoPlayer` / `CS3ExoPlayer` del logcat** (con el mensaje de la excepción y la línea del `Assertions.checkState`), porque sin eso no se puede saber si el check viene del track selector de media3 o del código de subtítulos de CS3.
+
+## NetflixmirrorProvider — v51: conservar TODOS los audios + diagnóstico de pistas (26 Dic 2026)
+
+**Decisión del usuario**: quiere conservar **los 13 audios disponibles**, no recortarlos a la pista por defecto. Se revierte el recorte de v50 (`repairNetmirrorMaster` vuelve a mantener todas las `#EXT-X-MEDIA:TYPE=AUDIO`), manteniendo intactos los fixes v48/v49 (dominio `net90.cc`, bypass con redirect, validación de masters truncos, reparación de `https:///files/`, headers en links y gate `.vtt`/`.srt`).
+
+**Verificación adicional de las 13 playlists de audio**: todas devuelven 200, 12450 B, 809 líneas, `#EXTM3U/#EXT-X-VERSION:3/#EXT-X-TARGETDURATION:10/#EXT-X-MEDIA-SEQUENCE:0` y 402 segmentos `1704_000.js` — formato válido, sin diferencias entre idiomas. Los 5 `.vtt` también son WebVTT válidos. Por tanto el master completo es correcto y el 1004 no viene de un archivo roto.
+
+**Vías conocidas de `ERROR_CODE_FAILED_RUNTIME_CHECK (1004)` al seleccionar subtítulo / cambiar pista** (documentadas en androidx/media#9795 y react-native-video#4189):
+- `MediaPeriodHolder.applyTrackSelection` → `IllegalStateException` al cambiar de pista de subtítulo;
+- `TextRenderer.assertLegacyDecodingEnabledIfRequired` → `"Legacy decoding is disabled, can't handle text/vtt samples (expected application/x-media3-cues)"`.
+Ambas son del reproductor/CS3, no del master; para distinguirlas hace falta la traza `playerError` del dispositivo.
+
+**Cambio v51**: `repairNetmirrorMaster` registra `master tracks audios=N subs=N variants=N` para correlacionar con el error; sin recorte de audio. Versiones **51** en `NetflixmirrorProvider/build.gradle.kts` + `plugins.json`; `fileSize` sigue 53000 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
+**Pendiente**: instalar v51 y reproducir el episodio en Netflix. Si da 1004, pegar **todas** las líneas `playerError` / `EventLogger` / `CS3ExoPlayer` / `ExoPlayerImplInternal` del intervalo del error (incluido el `Caused by:` y la clase/mensaje exactos) junto con `master tracks audios=...`. Solo con esa traza se podrá actuar sin quitar audios.

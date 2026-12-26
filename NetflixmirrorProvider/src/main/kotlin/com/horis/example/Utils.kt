@@ -461,14 +461,18 @@ fun netmasterVariants(text: String): Int =
 
 fun repairNetmirrorMaster(text: String, mainUrl: String): String {
     var fixed = text.replace("https:///files/", "$mainUrl/hls/")
-    fixed = fixed.lines().filter { line ->
+    val lines = fixed.lines().filter { line ->
         val t = line.trim()
         !t.startsWith("#EXT-X-IMAGE-STREAM-INF") &&
         !t.startsWith("#EXT-X-MEDIA:TYPE=IMAGE") &&
         !t.startsWith("https:///") &&
         !t.contains("URI=\"https:///")
-    }.joinToString("\n")
-    return fixed
+    }
+    val audios = lines.count { it.startsWith("#EXT-X-MEDIA:TYPE=AUDIO") }
+    val subs = lines.count { it.startsWith("#EXT-X-MEDIA:TYPE=SUBTITLES") }
+    val variants = lines.count { it.trim().startsWith("#EXT-X-STREAM-INF") }
+    Log.d("Netmirror", "master tracks audios=$audios subs=$subs variants=$variants")
+    return lines.joinToString("\n")
 }
 
 fun repairNetmirrorResponse(response: Response, request: okhttp3.Request): Response {
