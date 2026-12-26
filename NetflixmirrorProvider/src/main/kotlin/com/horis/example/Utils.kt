@@ -468,11 +468,21 @@ fun repairNetmirrorMaster(text: String, mainUrl: String): String {
         !t.startsWith("https:///") &&
         !t.contains("URI=\"https:///")
     }
-    val audios = lines.count { it.startsWith("#EXT-X-MEDIA:TYPE=AUDIO") }
-    val subs = lines.count { it.startsWith("#EXT-X-MEDIA:TYPE=SUBTITLES") }
-    val variants = lines.count { it.trim().startsWith("#EXT-X-STREAM-INF") }
-    Log.d("Netmirror", "master tracks audios=$audios subs=$subs variants=$variants")
-    return lines.joinToString("\n")
+    val hasAudioRenditions = lines.any { it.startsWith("#EXT-X-MEDIA:TYPE=AUDIO") }
+    val out = if (hasAudioRenditions) {
+        lines.map { line ->
+            if (line.trim().startsWith("#EXT-X-STREAM-INF") &&
+                line.contains("AUDIO=") && !line.contains("CODECS=")) {
+                line.replace("AUDIO=", "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=")
+            } else line
+        }
+    } else lines
+    val audios = out.count { it.startsWith("#EXT-X-MEDIA:TYPE=AUDIO") }
+    val subs = out.count { it.startsWith("#EXT-X-MEDIA:TYPE=SUBTITLES") }
+    val variants = out.count { it.trim().startsWith("#EXT-X-STREAM-INF") }
+    val codecsAdded = out.count { it.trim().startsWith("#EXT-X-STREAM-INF") && it.contains("CODECS=") }
+    Log.d("Netmirror", "master tracks audios=$audios subs=$subs variants=$variants codecs=$codecsAdded")
+    return out.joinToString("\n")
 }
 
 fun repairNetmirrorResponse(response: Response, request: okhttp3.Request): Response {

@@ -7003,3 +7003,22 @@ Ambas son del reproductor/CS3, no del master; para distinguirlas hace falta la t
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
 **Pendiente**: instalar v51 y reproducir el episodio en Netflix. Si da 1004, pegar **todas** las líneas `playerError` / `EventLogger` / `CS3ExoPlayer` / `ExoPlayerImplInternal` del intervalo del error (incluido el `Caused by:` y la clase/mensaje exactos) junto con `master tracks audios=...`. Solo con esa traza se podrá actuar sin quitar audios.
+
+## NetflixmirrorProvider — causa real del 1004: StuckPlayerException por chunkless preparation (26 Dic 2026 v52)
+
+**Traza definitiva del dispositivo (v51, AndroidXMedia3/1.11.1)**:
+```
+ExoPlayerImplInternal E Playback error
+  androidx.media3.exoplayer.ExoPlaybackException: Unexpected runtime error
+  Caused by: androidx.media3.common.util.StuckPlayerException: Player stuck buffering and not loading for 4000 ms
+    at androidx.media3.exoplayer.ExoPlayerImplInternal.doSomeWork(...)
+```
+No es un check de pistas ni un enlace roto: ExoPlayer llevaba **4 s sin completar una carga mientras bufferizaba** y abortó con 1004. En el mismo log, justo tras `master tracks audios=13 subs=5 variants=2`, aparecen ~15 líneas `master tracks audios=0 subs=0 variants=0` (las playlists de medios que media3 descarga **todas al arrancar**: 13 audios + 5 subtítulos + 2 variantes). El CDN `s23.nm-cdn9.top` estrangula ese ráfago de peticiones concurrentes → una queda colgada >4 s → `StuckPlayerException`. PrimeVideo (`audios=0` separados, audio muxado) solo pide 1 variante y por eso nunca se cuelga.
+
+**Códecs verificados en el segmento real** (`83075587`, 720p): SPS `67 64 00 1f` → `avc1.64001f` (H.264 High 3.1); audio ADTS profile LC → `mp4a.40.2`.
+
+**Fix v52 (`Utils.kt`, `repairNetmirrorMaster`)**: cuando el master declara `#EXT-X-MEDIA:TYPE=AUDIO`, se inserta `CODECS="avc1.64001f,mp4a.40.2"` en cada `#EXT-X-STREAM-INF` que tenga `AUDIO=` y no traiga `CODECS`. Con `CODECS` en todas las variantes, media3 usa **chunkless preparation**: construye los 13 tracks de audio y los 5 de subtítulos desde el master **sin descargar sus playlists hasta que se seleccionan**, eliminando el ráfago inicial. **Todos los 13 audios siguen disponibles y seleccionables**, y PrimeVideo no se modifica (no tiene renditions de audio). Log `master tracks audios=13 subs=5 variants=2 codecs=2`.
+Versiones **52** en `NetflixmirrorProvider/build.gradle.kts` + `plugins.json`; `fileSize` sigue 53000 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y reproducir The Chosen en Netflix. Esperado: `master tracks audios=13 subs=5 variants=2 codecs=2`, muchas menos líneas `master tracks audios=0...` al inicio, reproducción sin `StuckPlayerException`, y los 13 audios + 5 subtítulos seleccionables. Si aun así aparece `StuckPlayerException`, el siguiente paso es acotar los timeouts del interceptor (connect/read) y revisar si el CDN responde lento a las peticiones de segmento.
