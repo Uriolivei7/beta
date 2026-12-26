@@ -20,7 +20,7 @@
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/NetflixmirrorProvider.cs3",
   "status": 1,
-  "version": 47,
+  "version": 48,
   "apiVersion": 1,
   "name": "NetMirror",
   "internalName": "NetflixmirrorProvider",
@@ -34,7 +34,7 @@
    "Anime",
    "AsianDrama"
   ],
-  "iconUrl": "https://net89.cc/img/nf2/icon_x192.png",
+  "iconUrl": "https://net90.cc/img/nf2/icon_x192.png",
   "language": "en",
   "fileSize": 53000
  },

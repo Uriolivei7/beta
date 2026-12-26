@@ -3090,7 +3090,7 @@ On-demand CDN sub[0] chunk 16 incomplete: got 2772555/4194304      <-- x12 inten
 
 **Investigacion desde PC (medida con la API de MEGA + descifrado AES-CTR real)**:
 - Cada URL de g (6) sirve una **ventana de ~76MB** (no 66MB): Content-Length = 76291842 / 76291840 (EP1) y 83837152 / 83837136 (EP2). La suma de ventanas (457MB) > archivo (381MB) -> las ventanas **se solapan** y una de las 6 URLs esta **sobrante** (el archivo son **5 partes** de 76291840 B: la suma cuadra EXACTO).
-- g[1] es la que tiene el **ftyp** (descifrado en 0 =  0000020 66747970 69736f6d); el probe lo confirma (Shard #1: MATCH at 0MB). El orden de la lista **NO** es el orden de las partes -> el mapa por eliminacion (66MB fijo) asignaba offsets equivocados -> **MP4 corrupto**.
+- g[1] es la que tiene el **ftyp** (descifrado en 0 = 000000020 66747970 69736f6d); el probe lo confirma (Shard #1: MATCH at 0MB). El orden de la lista **NO** es el orden de las partes -> el mapa por eliminacion (66MB fijo) asignaba offsets equivocados -> **MP4 corrupto**.
 - **El dato clave**: el box 2 del archivo (el mdat) declara un tamaÃ±o **mayor que el archivo**:
   | archivo | fileSize | mdat declarado | falta |
   |---|---|---|---|
@@ -6936,3 +6936,22 @@ Pendiente: compilar/subir, actualizar `fileSize`, instalar y probar (1) Superlib
 
 **Estado**: Atalayas21 versión **5** (`Atalayas21Provider/build.gradle.kts` + `plugins.json`, `fileSize` 20000 pendiente). Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :Atalayas21Provider:make --console=plain -q`.
 Pendiente: compilar/subir, actualizar `fileSize`, instalar y reproducir Milagros de Jesús 1x01 → esperado `[intercept] OK.ru 200 ok6-.../video.m3u8` y segmentos 200. Si sigue fallando, capturar líneas `CS3ExoPlayer` + `[intercept] OK.ru` + `playerError` para ver el código HTTP real.
+
+
+## NetflixmirrorProvider — dominio rotado a net90.cc + bypass sigue redirecciones (26 Dic 2026 v48)
+
+**Síntoma (usuario)**: Netflix y PrimeVideo vuelven a salir vacíos con la v47.
+
+**Causa raíz (verificada en vivo)**:
+- `https://net89.cc/verify.php` ahora responde **301 → `https://net90.cc/verify.php`**; `bypass()` usa `followRedirects(false)` y solo leía `Set-Cookie` de la primera respuesta (sin cookie), así que caía al fallback WebView y devolvía `""` → `getMainPage: bypass failed`, `search: bypass failed` y `loadLinks` sin links.
+- `https://mobiledetects.com/check.php` devuelve `token_hash` = `https://net90.cc/mobile/home?app=1` (el dominio activo es **net90.cc**); `checknewtv.php` sigue devolviendo `https://tv.imgcdn.kim` y `tv.imgcdn.kim/newtv/otp.php` (header `otp: 111111`) + `/newtv/player.php?id=` siguen dando 200 con `video_link` y `referer: https://net90.cc`.
+- `net90.cc/verify.php` (POST `g-recaptcha-response`) → **301 + `Set-Cookie: t_hash_t=...`**; `/mobile/home?app=1`, `/mobile/search.php`, `/mobile/post.php` → 200 con esa cookie; `/img/nf2/icon_x192.png` → 200.
+- `net11.cc/verify.php` → 403 Cloudflare; `net27.cc` no resuelve DNS.
+
+**Fix v48**:
+1. `Utils.kt` `bypass()` sigue hasta 2 redirecciones `Location` de `verify.php` con el mismo POST, actualizando `Origin`/`Referer` al nuevo host (protección ante próximas rotaciones de dominio) y deriva `verify2` del origen final.
+2. Todos los `net89.cc` → `net90.cc` en `Utils.kt`, `NetflixProvider.kt`, `PrimevideoProvider.kt` y `JioHotstarProvider.kt` (mainUrl, listas de dominios, Origin/Referer, verify.php, WebView y CDN fix).
+3. `plugins.json`: versión 47 → **48** e `iconUrl` → `https://net90.cc/img/nf2/icon_x192.png`; `fileSize` sigue 53000 pendiente tras compilar.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y probar Netflix + PrimeVideo. Esperado en logcat: `BYPASS: Got new token` (o `verify.php redirect (0) -> ...`), `getMainPage: N categories`, `search '<q>' -> N` y `loadLinks FIN emitidos=1 fuente=API`.
