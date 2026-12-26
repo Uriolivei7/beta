@@ -6836,3 +6836,14 @@ Pendiente: compilar/subir, actualizar `fileSize`, instalar y repetir Doctor Who 
 
 **Estado**: versiones a **26** (`MhdflixProvider/build.gradle.kts` + `plugins.json`, `fileSize` 65000 pendiente). Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :MhdflixProvider:make --console=plain -q`.
 Pendiente: compilar/subir, actualizar `fileSize`, instalar y repetir Doctor Who EP `69882` → esperado un único `Voe` (con audio) + `Voe (MP4)`, y `VidHidePro - hls2` sin el `hls4` de `callistanise.com`.
+
+## SoloLatino v51 / SeriesKao v45 — VOE: un único master (sin variante sin audio) (25 Dic 2026)
+**Pedido del usuario**: aplicar el mismo fix de VOE de `MhdflixProvider` v26 a SoloLatino y SeriesKao (donde también salía un VOE sin audio), **sin tocar** el manejo de `hls4` de VidHide (en esos dos sí reproduce).
+
+**Cambio idéntico en ambos extractores**:
+- `SoloLatinoProvider/src/main/kotlin/com/example/Extractors.kt` (`VoeExtractor.parseHtml`)
+- `SerieskaoProvider/src/main/kotlin/com/example/SerieskaoExtractors.kt` (`KaoVoeExtractor.parseHtml`)
+Reemplazado `M3u8Helper.generateM3u8(sourceName, m3u8, "$pageOrigin/", headers = mapOf("Origin" to "$pageOrigin/"), name = "Voe")` (un link por `#EXT-X-STREAM-INF`, uno podía ser video-only) por un único `newExtractorLink(sourceName, "Voe", m3u8, ExtractorLinkType.M3U8)` con `referer = "$pageOrigin/"`, `headers = mapOf("Origin" to "$pageOrigin/")` y `quality = Qualities.Unknown.value`. Se mantiene `Voe (MP4)` y **no se modifica** ninguna lógica de VidHide/hls4 ni el re-wrap de `loadSourceNameExtractor`/`loadKaoSourceExtractor`.
+
+**Estado**: versiones **51** y **45** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente de regenerar: 60000 y 87345). Compilación Kotlin aislada (jvm-target 11): **0 errores** en los 5 módulos verificados. **No compilado con Gradle por regla del repo.** Comandos: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q` y `.\gradlew.bat :SerieskaoProvider:make --console=plain -q`.
+Pendiente: compilar/subir ambos, actualizar `fileSize`, instalar y probar un episodio con VOE en cada uno → debe salir un único `LATINO[Voe]` / `[Voe]` con audio, más `Voe (MP4)`, y los `hls4` de VidHide intactos.
