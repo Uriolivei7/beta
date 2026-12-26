@@ -206,7 +206,7 @@ class KaoVoeExtractor {
         var emitted = false
         if (m3u8 != null) {
             Log.d(KAO_TAG, "[Voe] Found M3U8: ${m3u8.take(100)}")
-            
+
             callback.invoke(
                 newExtractorLink(sourceName, "Voe", m3u8, ExtractorLinkType.M3U8) {
                     this.referer = "$pageOrigin/"

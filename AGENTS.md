@@ -6847,3 +6847,30 @@ Reemplazado `M3u8Helper.generateM3u8(sourceName, m3u8, "$pageOrigin/", headers =
 
 **Estado**: versiones **51** y **45** (`build.gradle.kts` + `plugins.json`, `fileSize` pendiente de regenerar: 60000 y 87345). Compilación Kotlin aislada (jvm-target 11): **0 errores** en los 5 módulos verificados. **No compilado con Gradle por regla del repo.** Comandos: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q` y `.\gradlew.bat :SerieskaoProvider:make --console=plain -q`.
 Pendiente: compilar/subir ambos, actualizar `fileSize`, instalar y probar un episodio con VOE en cada uno → debe salir un único `LATINO[Voe]` / `[Voe]` con audio, más `Voe (MP4)`, y los `hls4` de VidHide intactos.
+
+## NetNaijaProvider v7 — el API hoy solo entrega un preview de 1 min (25 Dic 2026)
+**Reporte del usuario**: ya no salen los enlaces con todos los audios; solo sale uno `Original` que es un video de ~1 minuto que no corresponde al título.
+
+**Diagnóstico en vivo (PC)**:
+- `FirebaseDomainHelper` hoy devuelve `netnaija_url = https://123moviesfree.club/` (antes `netnaija.film`), ambos 200; `h5-api.aoneroom.com` sigue vivo (200), `api3.aoneroom.com` da 404.
+- `GET /wefeed-h5api-bff/detail?detailPath=wednesday-spanish-8uHWqfdGoB4` → **200 con 16 `dubs`** (Original + Arabic/French/Hindi/Indonesian/Kurdish/Russian/**Spanish dub/sub**/Tagalog/Tamil/Telugu/**esla dub**/**ptbr dub**) → **no falta el catálogo de audios**; el provider los registra bien.
+- `GET /wefeed-h5api-bff/subject/play?subjectId=...&se=1&ep=1&detailPath=...` **sin headers anti-bot** → `{"code":0,"data":{"hasResource":true,"streams":[{"size":824720,...}],"hls":[]}}` → **único MP4 de 824 KB (~1 min)**: es el **preview/señuelo** que el backend entrega a clientes HTTP planos (OkHttp).
+- El JS del sitio (`gY01yvo1.js`, función `Hh`) exige dos headers anti-thief con **NBSP (U+00A0, bytes `c2 a0`)** al final:
+  - `x-fetc-url: "h5sec\u00A0"`
+  - `x-fetch-thief: "everyday\u00A0"`
+  Además `X-Source` del `utm_source` y `X-Client-Info` con timezone.
+- **Con esos headers exactos** (incluso con `Authorization: Bearer` + `Cookie: token=...` válidos, obtenidos de `x-user` en `/subject/trending`) → `{"code":0,"data":{"hasResource":false,"streams":[],"hls":[]}}` para todos los casos probados (Original y Spanish dub). Es decir: el backend **no entrega el video completo a HTTP plano desde esta IP**, sino solo el preview de 1 minuto; el video real requiere la sesión completa del navegador (JS + fingerprint).
+
+**Fix v7 (anti-preview, no recupera el video)**: `loadLinks` omite streams de `/subject/play` con `resolutions` vacío y `size` entre 1 B y 5 MB (`Log.w "loadLinks: preview (...) omitido"`). Así el plugin deja de ofrecer el clip falso de 1 minuto como enlace del episodio. Cuando el backend vuelva a servir streams reales (con `resolutions` o tamaño normal), se emiten sin cambios.
+**Sin fix para los audios completos**: no hay combinación de headers/token verificable que los devuelva por HTTP plano hoy; requiere sesión de navegador real (OAuth/JS/fingerprint del sitio), fuera del alcance de un parche de parser.
+
+**Estado**: versiones a **7** (`NetNaijaProvider/build.gradle.kts` + `plugins.json`, `fileSize` 0 pendiente). Compilación Kotlin aislada (jvm-target 11, classpath completo): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetNaijaProvider:make --console=plain -q`.
+Pendiente: compilar/subir, instalar y confirmar que ya no aparece el preview de 1 minuto (en su lugar "enlaces no encontrados" o los enlaces con audio cuando el backend los sirva).
+
+## DanimadosProvider v17 — VOE: un único master (sin variante 720p sin audio) (25 Dic 2026)
+**Reporte del usuario**: al igual que en Mhdflix/SoloLatino/SeriesKao, en Danimados el VOE `720p` sale sin audio.
+
+**Fix**: `DanimadosProvider/src/main/kotlin/com/example/DanimadosExtractors.kt` (`parseVoeHtml`): reemplazado `M3u8Helper.generateM3u8("Danimados", m3u8, "$pageOrigin/", headers = mapOf("Origin" to "$pageOrigin/"), name = "Danimados [Voe]")` por un único `newExtractorLink("Danimados", "Danimados [Voe]", m3u8, M3U8)` con `referer = "$pageOrigin/"`, `headers = Origin` y `quality = Qualities.Unknown.value`. Se mantiene `Danimados [Voe (MP4)]` y el resto de proveedores intactos.
+
+**Estado**: versiones a **17** (`DanimadosProvider/build.gradle.kts` + `plugins.json`, `fileSize` 20000 pendiente de regenerar). Compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :DanimadosProvider:make --console=plain -q`.
+Pendiente: compilar/subir, actualizar `fileSize`, instalar y probar un episodio con VOE → debe salir un único `Danimados [Voe]` con audio + `Danimados [Voe (MP4)]`, sin el `720p` mudo.

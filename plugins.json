@@ -785,7 +785,7 @@
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/DanimadosProvider.cs3",
   "status": 1,
-  "version": 16,
+  "version": 17,
   "apiVersion": 1,
   "name": "Danimados",
   "internalName": "DanimadosProvider",
@@ -1460,7 +1460,7 @@
    "fileSize": 0},{
    "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/NetNaijaProvider.cs3",
    "status": 1,
-   "version": 6,
+   "version": 7,
    "apiVersion": 1,
    "name": "NetNaija",
    "internalName": "NetNaijaProvider",

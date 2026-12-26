@@ -707,6 +707,13 @@ class NetNaija : MainAPI() {
                     else -> Qualities.Unknown.value
                 }
                 val sizeBytes = stream.size?.toLongOrNull() ?: 0
+                // A clientes sin sesión completa de navegador el API devuelve un
+                // preview de ~824 KB / 1 min sin resolutions como señuelo: no
+                // emitirlo como si fuera el episodio completo.
+                if (stream.resolutions.isNullOrBlank() && sizeBytes in 1..5_000_000L) {
+                    Log.w(TAG, "loadLinks: preview ($sizeBytes B) omitido para $label")
+                    return@forEach
+                }
                 val sizeLabel = if (sizeBytes > 0) " (${sizeBytes / (1024 * 1024)}MB)" else ""
 
                 callback.invoke(
