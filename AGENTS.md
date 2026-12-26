@@ -6903,3 +6903,24 @@ Pendiente: compilar/subir, instalar y abrir el episodio con Byse muerto → debe
 
 **Estado**: versiones a **3** (`Atalayas21Provider/build.gradle.kts` + `plugins.json`, `fileSize` 20000 pendiente). Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :Atalayas21Provider:make --console=plain -q`.
 Pendiente: compilar/subir, actualizar `fileSize`, instalar y probar (1) Superlibro Clásico/Super Libro → sin link YouTube falso, (2) Reyes u otra serie OK.ru → `Ok.ru` reproduce. Si aparece un episodio VK, confirmar que el nombre sale `Vk` tras la normalización.
+
+## Danimados v19 / Atalayas21 v4 — preview Byse + OK.ru sin links (26 Dic 2026)
+**Reporte del usuario**: en Danimados el Byse daba un video de ~1 minuto en vez del episodio; en Atalayas21 los OK.ru daban "enlaces no encontrados" y no reproducían (aunque el log decía `native ok.ru result=true`).
+
+### Atalayas21 v4 — causa y fix
+- **Verificado en vivo**: `GET https://ok.ru/video/579839462032` (Milagros de Jesús 1x01) trae `[data-options]` con `flashvars.metadata.hlsManifestUrl = https://ok6-14.vkuser.net/video.m3u8?...` (escapado `\u0026`), y ese HLS responde **200 con 5 variantes** usando **UA Firefox 135** + `Referer: https://ok.ru/`.
+- **Causa**: `handleVideoUrl` hacía `if (nativeResult) return true` — `loadExtractor` devuelve `true` al reconocer el extractor aunque el callback emita **0 links**. El `tryOkruExtractor` interno solo buscaba `.m3u8`/`.mp4` en claro en el HTML y **no leía `data-options`**, así que nunca se ejecutaba y no emitía nada.
+- **Fix**:
+  1. Envolver el callback de `loadExtractor` con contador de links (`url.isNotBlank()`); solo retornar `true` si `emitted > 0`, si no caer a `tryOkruExtractor`.
+  2. `tryOkruExtractor` reescrito con el patrón verificado de `OkruProvider`/`tryOkruDanimados`: GET `ok.ru/videoembed/{id}` con UA Firefox 135, parsear `data-options` (desescapar `&quot;`, `&amp;`, `\u0026`, `\/`), extraer `hlsManifestUrl` (HLS con UA Firefox + Referer/Origin `https://ok.ru/`), con fallback a `videos[]` progresivos y `getQualityFromName`.
+- Versiones a **4** (`Atalayas21Provider/build.gradle.kts` + `plugins.json`, `fileSize` 20000 pendiente).
+
+### Danimados v19 — causa y fix
+- **Síntoma**: embed Byse entrega un master HLS de ~1 minuto (preview/señuelo) en vez del episodio cuando el video completo no está disponible en origen.
+- **Fix**: en `tryByseHttpDanimados`, antes de emitir cada `source.url` `.m3u8`, descargar el master y sumar `#EXTINF`; si la duración total es `< 180 s` → log `[Byse] preview de Ns omitido (video incompleto en origen)` y `continue`. Fail-open si el fetch falla. Incluye v18 (omitir embeds con "video no encontrado" y no caer a `loadExtractor`) y v17 (VOE master único).
+- Versiones a **19** (`DanimadosProvider/build.gradle.kts` + `plugins.json`, `fileSize` 20000 pendiente).
+
+### Estado
+- Compilación Kotlin aislada (jvm-target 11): **0 errores** en ambos. **No compilado con Gradle por regla del repo.**
+- Comandos: `.\gradlew.bat :DanimadosProvider:make --console=plain -q` y `.\gradlew.bat :Atalayas21Provider:make --console=plain -q`.
+- Pendiente: compilar/subir ambos, actualizar `fileSize`, instalar y probar (1) Danimados: el Byse del episodio con preview debe desaparecer (`[Byse] preview de ...s omitido`) y Jake Long Byse 1080p debe seguir reproduciendo; (2) Atalayas21: Milagros de Jesús 1x01 debe emitir `Ok.ru HLS` con 5 variantes y reproducir.

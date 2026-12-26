@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.getQualityFromName
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
@@ -345,15 +346,22 @@ class Atalayas21Provider : MainAPI() {
             }
             cleanUrl.contains("ok.ru") -> {
                 Log.d(TAG, "handleVideoUrl: ok.ru -> trying native extractor first")
-                val nativeResult = loadExtractor(cleanUrl, data, subtitleCallback, callback)
-                Log.d(TAG, "handleVideoUrl: native ok.ru result=$nativeResult")
-                if (nativeResult) return true
+                val emitted = mutableListOf<ExtractorLink>()
+                val countingCb: (ExtractorLink) -> Unit = { link ->
+                    if (link.url.isNotBlank()) {
+                        emitted.add(link)
+                        callback(link)
+                    }
+                }
+                val nativeResult = loadExtractor(cleanUrl, data, subtitleCallback, countingCb)
+                Log.d(TAG, "handleVideoUrl: native ok.ru result=$nativeResult emitted=${emitted.size}")
+                if (nativeResult && emitted.isNotEmpty()) return true
 
                 Log.d(TAG, "handleVideoUrl: ok.ru -> trying custom ok.ru extractor")
                 return tryOkruExtractor(cleanUrl, data, subtitleCallback, callback)
             }
             cleanUrl.contains("vk.com") || cleanUrl.contains("vkvideo.ru") -> {
-                
+
                 val fixed = cleanUrl
                     .replaceFirst("https://m.vk.com/", "https://vkvideo.ru/")
                     .replaceFirst("https://www.vk.com/", "https://vkvideo.ru/")
@@ -395,96 +403,65 @@ class Atalayas21Provider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        Log.d(TAG, "tryOkruExtractor url=$url")
+        val id = Regex("""(?:videoembed|video)/(\d+)""").find(url)?.groupValues?.get(1) ?: return false
+        val ffUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Firefox/135.0"
+        Log.d(TAG, "tryOkruExtractor id=$id")
         return try {
             val html = withContext(Dispatchers.IO) {
                 okHttpClient.newCall(
                     Request.Builder()
-                        .url(url)
-                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36")
+                        .url("https://ok.ru/videoembed/$id")
+                        .header("User-Agent", ffUa)
                         .header("Referer", "https://ok.ru/")
                         .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                        .header("Accept-Language", "es-ES,es;q=0.9")
                         .build()
                 ).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        Log.w(TAG, "tryOkruExtractor: HTTP ${response.code}")
-                        null
-                    } else {
-                        response.body?.string() ?: null
-                    }
+                    if (response.isSuccessful) response.body?.string() else null
                 }
             }
-
-            if (html == null || html.isEmpty()) {
-                Log.w(TAG, "tryOkruExtractor: empty HTML")
+            if (html.isNullOrBlank()) {
+                Log.w(TAG, "tryOkruExtractor: HTML vacío")
                 return false
             }
-
-            Log.d(TAG, "tryOkruExtractor: HTML len=${html.length}")
-
-            // Buscar URLs de video en el HTML
-            val patterns = listOf(
-                Regex("""https?://[^"'\s<>]+\.m3u8[^"'\s<>]*"""),
-                Regex("""https?://[^"'\s<>]+\.mp4[^"'\s<>]*"""),
-                Regex("""file\s*:\s*["']([^"']+)["']"""),
-                Regex("""src\s*:\s*["']([^"']+)["']"""),
-                Regex("""hls\s*:\s*["']([^"']+)["']"""),
-                Regex("""videoUrl\s*:\s*["']([^"']+)["']""")
+            val opts = Regex("""data-options="([^"]+)"""").find(html)?.groupValues?.get(1)
+                ?: return false
+            val decoded = opts.replace("&quot;", "\"").replace("&amp;", "&")
+                .replace("\\u0026", "&").replace("\\/", "/")
+            val headers = mapOf(
+                "User-Agent" to ffUa,
+                "Referer" to "https://ok.ru/",
+                "Origin" to "https://ok.ru/"
             )
-
-            for (pattern in patterns) {
-                val match = pattern.find(html)
-                if (match != null) {
-                    val foundUrl = match.groupValues.last()
-                    Log.d(TAG, "tryOkruExtractor: found URL pattern=${pattern.pattern} url=$foundUrl")
-                    if (foundUrl.contains(".m3u8") || foundUrl.contains(".mp4")) {
-                        callback.invoke(
-                            newExtractorLink(name, "Ok.ru", foundUrl, ExtractorLinkType.M3U8) {
-                                this.referer = url
-                                this.quality = Qualities.Unknown.value
-                                this.headers = mapOf(
-                                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
-                                    "Referer" to url,
-                                    "Origin" to "https://ok.ru/"
-                                )
-                            }
-                        )
-                        return true
+            val hls = Regex("""(?i)"hlsManifestUrl"\s*:\s*"([^"]+)"""").find(decoded)
+                ?.groupValues?.get(1)?.trim()
+            if (!hls.isNullOrBlank() && hls.startsWith("http")) {
+                Log.d(TAG, "tryOkruExtractor: HLS ondemand id=$id")
+                callback.invoke(newExtractorLink(name, "Ok.ru HLS", hls, ExtractorLinkType.M3U8) {
+                    this.referer = "https://ok.ru/"
+                    this.quality = Qualities.Unknown.value
+                    this.headers = headers
+                })
+                return true
+            }
+            val videosBlock = Regex("""(?i)"videos"\s*:\s*(\[.*?\])""").find(decoded)?.groupValues?.get(1)
+            var emitted = 0
+            if (!videosBlock.isNullOrBlank()) {
+                Regex("""(?i)"url"\s*:\s*"([^"]+\.mp4[^"]*)"""").findAll(videosBlock)
+                    .map { it.groupValues[1].replace("\\/", "/").replace("\\u0026", "&") }
+                    .distinct().forEach { found ->
+                        callback.invoke(newExtractorLink(name, "Ok.ru", found, ExtractorLinkType.VIDEO) {
+                            this.referer = "https://ok.ru/"
+                            this.quality = getQualityFromName(found)
+                            this.headers = headers
+                        })
+                        emitted++
                     }
-                }
             }
-
-            // Buscar en datos embebidos (JSON en el HTML)
-            val videoUrlPatterns = listOf(
-                Regex("""["'](https?://[^"']+\.m3u8[^"']*)["']"""),
-                Regex("""["'](https?://[^"']+\.mp4[^"']*)["']""")
-            )
-            for (pattern in videoUrlPatterns) {
-                val match = pattern.find(html)
-                if (match != null) {
-                    val foundUrl = match.groupValues[1]
-                    Log.d(TAG, "tryOkruExtractor: found quoted URL $foundUrl")
-                    callback.invoke(
-                        newExtractorLink(name, "Ok.ru", foundUrl, ExtractorLinkType.M3U8) {
-                            this.referer = url
-                            this.quality = Qualities.Unknown.value
-                            this.headers = mapOf(
-                                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
-                                "Referer" to url,
-                                "Origin" to "https://ok.ru/"
-                            )
-                        }
-                    )
-                    return true
-                }
-            }
-
-            Log.w(TAG, "tryOkruExtractor: no video URL found in HTML")
-            return false
+            if (emitted == 0) Log.w(TAG, "tryOkruExtractor: sin HLS ni progresivos id=$id")
+            emitted > 0
         } catch (e: Exception) {
-            Log.e(TAG, "tryOkruExtractor error: ${e.message}", e)
-            return false
+            Log.e(TAG, "tryOkruExtractor error: ${e.message}")
+            false
         }
     }
 

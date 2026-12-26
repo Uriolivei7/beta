@@ -1017,6 +1017,23 @@ internal suspend fun tryByseHttpDanimados(
         var found = false
         for (s in sources) {
             Log.d(DANI_TAG, "[Byse] source: ${s.url.take(140)} label=${s.label}")
+
+            if (s.url.contains(".m3u8")) {
+                val durationSec = try {
+                    val txt = app.get(
+                        s.url,
+                        headers = mapOf("User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36", "Referer" to site),
+                        timeout = 10L
+                    ).text
+                    Regex("""#EXTINF:([\d.]+)""").findAll(txt)
+                        .mapNotNull { it.groupValues[1].toDoubleOrNull() }.sum()
+                        .takeIf { it > 0.0 }
+                } catch (_: Exception) { null }
+                if (durationSec != null && durationSec < 180.0) {
+                    Log.w(DANI_TAG, "[Byse] preview de ${durationSec.toInt()}s omitido (video incompleto en origen)")
+                    continue
+                }
+            }
             for (sub in s.subtitles) subtitleCallback(sub)
             val type = if (s.url.contains(".m3u8")) ExtractorLinkType.M3U8 else INFER_TYPE
             callback(
