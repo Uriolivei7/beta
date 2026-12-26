@@ -14,6 +14,7 @@ import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.regex.Pattern
@@ -226,6 +227,25 @@ class Atalayas21Provider : MainAPI() {
         } catch (e: Exception) {
             Log.e(TAG, "load error: ${e.message}", e)
             return null
+        }
+    }
+
+    override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor {
+        return Interceptor { chain ->
+            val request = chain.request()
+            val url = request.url.toString()
+            val isOkru = url.contains("ok.ru") || url.contains("vkuser.net") || url.contains("okcdn.ru")
+            if (!isOkru) return@Interceptor chain.proceed(request)
+            val ffUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Firefox/135.0"
+            val patched = request.newBuilder()
+                .header("User-Agent", ffUa)
+                .header("Referer", "https://ok.ru/")
+                .header("Origin", "https://ok.ru")
+                .header("Accept", "*/*")
+                .build()
+            val response = chain.proceed(patched)
+            Log.d(TAG, "[intercept] OK.ru ${response.code} ${request.url.host}${request.url.encodedPath.take(60)}")
+            response
         }
     }
 

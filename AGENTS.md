@@ -6924,3 +6924,15 @@ Pendiente: compilar/subir, actualizar `fileSize`, instalar y probar (1) Superlib
 - Compilación Kotlin aislada (jvm-target 11): **0 errores** en ambos. **No compilado con Gradle por regla del repo.**
 - Comandos: `.\gradlew.bat :DanimadosProvider:make --console=plain -q` y `.\gradlew.bat :Atalayas21Provider:make --console=plain -q`.
 - Pendiente: compilar/subir ambos, actualizar `fileSize`, instalar y probar (1) Danimados: el Byse del episodio con preview debe desaparecer (`[Byse] preview de ...s omitido`) y Jake Long Byse 1080p debe seguir reproduciendo; (2) Atalayas21: Milagros de Jesús 1x01 debe emitir `Ok.ru HLS` con 5 variantes y reproducir.
+
+## Atalayas21Provider v5 — interceptor OK.ru para master/variantes/segmentos (26 Dic 2026)
+**Log del usuario (v4 instalada)**: `native ok.ru result=true emitted=0` → `tryOkruExtractor id=579839462032` → `tryOkruExtractor: HLS ondemand id=579839462032` → `loadLinks found via episodios API`. **El fix de emisión v4 funcionó**: el extractor propio emitió el HLS ondemand tras detectar que `loadExtractor` devolvió `true` con 0 links.
+
+**Síntoma residual**: al reproducir sigue sin arrancar (el paste no incluye líneas del player). El provider **no tenía `getVideoInterceptor`**, así que master/variantes/segmentos podían pedirse sin el UA Firefox que exige la URL firmada `srcAg=GECKO` de `vkuser.net` (regla OkruProvider v5: con Chrome/ExoPlayerLib devuelve 400 cuerpo `10`).
+
+**Fix v5**: añadido `getVideoInterceptor(extractorLink)` que inyecta `User-Agent: Firefox/135`, `Referer: https://ok.ru/`, `Origin: https://ok.ru` y `Accept: */*` a toda petición a `ok.ru`, `vkuser.net` u `okcdn.ru`, con log `[intercept] OK.ru <code> <host><path>`. `source = name` en los links → `getApiFromNameNull` resuelve el provider y el interceptor se activa.
+
+**Danimados**: el usuario confirma que el Byse de 1 minuto no le incomoda porque VOE y StreamWish sí funcionan → **no se hacen más cambios**; se conserva v19 (filtro `<180s` ya incluido).
+
+**Estado**: Atalayas21 versión **5** (`Atalayas21Provider/build.gradle.kts` + `plugins.json`, `fileSize` 20000 pendiente). Compilación Kotlin aislada: **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :Atalayas21Provider:make --console=plain -q`.
+Pendiente: compilar/subir, actualizar `fileSize`, instalar y reproducir Milagros de Jesús 1x01 → esperado `[intercept] OK.ru 200 ok6-.../video.m3u8` y segmentos 200. Si sigue fallando, capturar líneas `CS3ExoPlayer` + `[intercept] OK.ru` + `playerError` para ver el código HTTP real.
