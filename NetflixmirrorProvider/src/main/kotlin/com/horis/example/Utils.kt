@@ -456,6 +456,45 @@ val newTvDomains = listOf(
 
 fun decodeBase64(value: String): String = String(Base64.decode(value, Base64.DEFAULT))
 
+fun netmasterVariants(text: String): Int =
+    text.lines().count { it.trim().startsWith("#EXT-X-STREAM-INF") }
+
+fun repairNetmirrorMaster(text: String, mainUrl: String): String {
+    var fixed = text.replace("https:///files/", "$mainUrl/hls/")
+    fixed = fixed.lines().filter { line ->
+        val t = line.trim()
+        !t.startsWith("#EXT-X-IMAGE-STREAM-INF") &&
+        !t.startsWith("#EXT-X-MEDIA:TYPE=IMAGE") &&
+        !t.startsWith("https:///") &&
+        !t.contains("URI=\"https:///")
+    }.joinToString("\n")
+    return fixed
+}
+
+fun repairNetmirrorResponse(response: Response, request: okhttp3.Request): Response {
+    val body = response.body ?: return response
+    val text = try { body.string() } catch (_: Exception) { return response }
+    if (!text.startsWith("#EXT")) {
+        return response.newBuilder()
+            .body(ResponseBody.create(body.contentType(), text))
+            .build()
+    }
+    val fixed = repairNetmirrorMaster(text, request.url.toString().let { u ->
+        Regex("https://([^/]+)/").find(u)?.groupValues?.get(1)?.let { "https://$it" } ?: "https://net90.cc"
+    })
+    if (fixed == text) {
+        return response.newBuilder()
+            .body(ResponseBody.create(body.contentType() ?: "application/vnd.apple.mpegurl".toMediaType(), text))
+            .build()
+    }
+    Log.d("Netmirror", "master reparado len=${text.length}->${fixed.length} url=${request.url}")
+    return response.newBuilder()
+        .body(ResponseBody.create("application/vnd.apple.mpegurl".toMediaType(), fixed))
+        .removeHeader("Content-Length")
+        .removeHeader("Content-Encoding")
+        .build()
+}
+
 private var resolvedApiUrl: String = ""
 private var cachedRawTokenHash: String = ""
 
@@ -800,10 +839,13 @@ fun createNetmirrorInterceptor(): Interceptor {
                 .header("Cookie", "hd=on")
                 .header("Connection", "close")
                 .header("Cache-Control", "no-cache")
-            return@Interceptor chain.proceed(builder.build())
+            val resp = chain.proceed(builder.build())
+            if (url.contains(".m3u8")) return@Interceptor repairNetmirrorResponse(resp, builder.build())
+            return@Interceptor resp
         }
 
-        chain.proceed(request)
+        val resp = chain.proceed(request)
+        if (url.contains(".m3u8")) repairNetmirrorResponse(resp, request) else resp
     }
 }
 

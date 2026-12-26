@@ -6955,3 +6955,18 @@ Pendiente: compilar/subir, actualizar `fileSize`, instalar y reproducir Milagros
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y probar Netflix + PrimeVideo. Esperado en logcat: `BYPASS: Got new token` (o `verify.php redirect (0) -> ...`), `getMainPage: N categories`, `search '<q>' -> N` y `loadLinks FIN emitidos=1 fuente=API`.
+
+## NetflixmirrorProvider — ERROR_CODE_FAILED_RUNTIME_CHECK (1004) por masters truncos (26 Dic 2026 v49)
+
+**Síntoma (usuario)**: en Netflix, el primer vídeo reproduce bien (y más rápido que Netflix, incluidos subtítulos), pero al intentar reproducir otro episodio sale `Enlaces no encontrados / Error inesperado del reproductor / ERROR_CODE_FAILED_RUNTIME_CHECK (1004) Unexpected runtime error`; también aparece el mismo error al seleccionar un subtítulo en un vídeo ya reproducido.
+
+**Causa raíz (verificada en vivo)**: `/newtv/player.php?id=` devuelve `video_link` incluso para títulos sin archivo en el CDN. Muestreo de 22 IDs: 3 devolvían un master **degenerado de 149 B con 0 `#EXT-X-STREAM-INF`** y una única línea `#EXT-X-MEDIA:TYPE=AUDIO,...,URI="https:///files/<id>/a/0/0.m3u8"` (host vacío). El fallback WEB (`/mobile/hls/<id>.m3u8`) de esos títulos también trae `https:///files/...` y el CDN responde `404 Video File Not Found.`. Al emitir ese master a ExoPlayer, el parseo falla con runtime check (1004) en vez de un error limpio. Ninguno de los interceptores activos repara `https:///files/` (el fix existía solo en `m3u8CdnFixInterceptor`, sin conectar).
+
+**Fix v49**:
+1. `Utils.kt`: helpers `netmasterVariants(text)` y `repairNetmirrorMaster(text, mainUrl)` (reparan `https:///files/` → `$host/hls/`, quitan líneas `#EXT-X-IMAGE-STREAM-INF`/`https:///` residuales) + `repairNetmirrorResponse(response, request)` que reescribe playlists `.m3u8` al vuelo con `Content-Type: application/vnd.apple.mpegurl` (sin `Content-Length`/`Content-Encoding`). Conectado en `createNetmirrorInterceptor()` y en los interceptores de `NetflixProvider.kt` y `PrimevideoProvider.kt`.
+2. `NetflixProvider.kt` y `PrimevideoProvider.kt` `loadLinks`: antes de emitir el link API o WEB se descarga el master (timeout 10 s, Referer/UA/Origin) y se exige `netmasterVariants > 0 && !contains("https:///")`; si el master es trunco se descarta y se prueba la siguiente ruta, logueando `API/WEB master id=... variants=... brokenCdn=...`. Los links emitidos llevan ahora `headers` (UA/Referer/Origin) para que también los reciban `.vtt`/`.srt`.
+3. Gate de los interceptores ampliado a `.vtt`/`.srt` para cubrir segmentos de subtítulos.
+4. Versiones **49** en `NetflixmirrorProvider/build.gradle.kts` y `plugins.json` (se corrigió además el desync 47/48). `fileSize` sigue 53000 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y probar el episodio que daba 1004. Esperado: `API master id=... variants=0 brokenCdn=true` → se descarta y no se emite link roto (o se emite el WEB si tiene variantes), sin `1004`. Si el **subtítulo** sigue dando 1004 en un vídeo que sí reproduce, capturar las líneas `CS3IPlayer`/`ExoPlayer`/`playerError` y `Netmirror` around `subscdn.top` para identificar la pista concreta (se sospecha del `#EXTINF:99999.0` del playlist de subtítulos HLS o de una pista con caracteres en la URI, p. ej. `hi.[CC].m3u8`).
