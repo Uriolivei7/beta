@@ -108,36 +108,18 @@ class BlogdepelisProvider : MainAPI() {
             ?.replace(Regex("""[^\d,.]"""), "")?.replace(',', '.')?.toFloatOrNull()
 
         if (isSeries) {
-            val fullTitle = doc.selectFirst(".watch-heading__title")?.text()?.trim()
+            val rawTitle = doc.selectFirst(".watch-heading__title")?.text()?.trim()
                 ?: doc.selectFirst("h1")?.text()?.trim()
                 ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.substringBefore(" - Blog")
                 ?: pageUrl.substringAfterLast("/").removeSuffix(".html").replace('-', ' ')
-            val title = fullTitle.replace(Regex("""\s*Temporada\s*\d+.*$""", RegexOption.IGNORE_CASE), "").trim()
             val defaultSeason = seasonUrlRegex.find(pageUrl)?.groupValues?.get(1)?.toIntOrNull() ?: 1
-            val episodes = mutableListOf<Episode>()
-            val seen = HashSet<String>()
-
-            fun addEpisodes(d: Document) {
-                parseEpisodeButtons(d, defaultSeason).forEach { ep ->
-                    val key = "${ep.season}|${ep.episode}"
-                    if (seen.add(key)) episodes.add(ep)
-                }
-            }
-            addEpisodes(doc)
-
-            val slug = pageUrl.substringBefore("-temporada-").substringAfterLast("/")
-            val seasonUrls = doc.select("a[href]").mapNotNull { a ->
-                val href = a.attr("abs:href")
-                if (href.startsWith("$mainUrl/$slug-temporada-") && seasonUrlRegex.containsMatchIn(href)) href else null
-            }.distinct().sorted().take(12)
-
-            for (su in seasonUrls) {
-                if (su == pageUrl) continue
-                val sd = try { getDoc(su) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-                if (sd != null) addEpisodes(sd)
-            }
-            episodes.sortWith(compareBy<Episode> { it.season ?: 0 }.thenBy { it.episode ?: 0 })
-            Log.d(tag, "load SERIE '$title' temporadas=${seasonUrls.size} episodios=${episodes.size}")
+            val baseTitle = rawTitle.replace(Regex("""\s*[–—-]\s*Temporada\s*\d+.*$""", RegexOption.IGNORE_CASE), "").trim()
+            val title = if (rawTitle.contains("Temporada", true)) rawTitle.replace('–', '-').replace('—', '-')
+            else "$baseTitle - Temporada $defaultSeason"
+            val episodes = parseEpisodeButtons(doc, defaultSeason)
+                .distinctBy { "${it.season}|${it.episode}" }
+                .sortedWith(compareBy<Episode> { it.season ?: 0 }.thenBy { it.episode ?: 0 })
+            Log.d(tag, "load SERIE '$title' temporada=$defaultSeason episodios=${episodes.size}")
             return newTvSeriesLoadResponse(title, pageUrl, TvType.TvSeries, episodes) {
                 this.posterUrl = poster
                 this.plot = plot
@@ -253,10 +235,15 @@ class BlogdepelisProvider : MainAPI() {
                 ?: a.selectFirst("h1,h2,h3")?.text()?.trim()
                 ?: a.text().trim().takeIf { it.length > 2 }
                 ?: base.substringAfterLast("/").removeSuffix(".html").replace('-', ' ')
-            val title = rawTitle.replace(Regex("""\s*[–-]\s*Temporada\s*\d+.*$""", RegexOption.IGNORE_CASE), "").trim()
+            val seasonNum = seasonUrlRegex.find(base)?.groupValues?.get(1)
+            val isSeries = seasonNum != null || rawTitle.contains("Temporada", true)
+            val baseTitle = rawTitle.replace(Regex("""\s*[–—-]\s*Temporada\s*\d+.*$""", RegexOption.IGNORE_CASE), "").trim()
+            val title = if (isSeries) {
+                val n = seasonNum ?: Regex("""Temporada\s*(\d+)""", RegexOption.IGNORE_CASE).find(rawTitle)?.groupValues?.get(1)
+                if (n != null) "$baseTitle - Temporada $n" else rawTitle
+            } else rawTitle
             val poster = img?.attr("abs:src")?.takeIf { it.startsWith("http") }
                 ?: img?.attr("abs:data-src")?.takeIf { it.startsWith("http") }
-            val isSeries = seasonUrlRegex.containsMatchIn(base) || rawTitle.contains("Temporada", true)
             Card(base, title.ifBlank { rawTitle }, poster, isSeries)
         }.filter { it.title.isNotBlank() }
     }

@@ -6487,6 +6487,18 @@ Huella `BUILD v3 cargado - BANDWIDTH saneado para ExoPlayer`, versión **3** (`f
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :BlogdepelisProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir Campus Drivers o Stranger Things → debe salir como serie con temporadas y episodios (`T1X1`…), y reproducir un episodio. Logs: `adb logcat -s BlogDePelis:V` → `load SERIE '<titulo>' temporadas=N episodios=M` y `loadLinks emitidos=1 origin=paulinito.com`.
 
+### BlogdepelisProvider v5 — identificador de temporada en resultados y detalle (26 Dic 2026)
+
+**Pedido del usuario**: la web publica cada temporada como ficha separada (ej. `loki-temporada-1.html` y `loki-temporada-2.html`, `aria-label="Loki – Temporada 1"` / `"Loki – Temporada 2"`), así que en la búsqueda salían dos resultados idénticos "Loki" al quitar "Temporada N" en v4. Se pide conservar un identificador de temporada.
+
+**Fix v5**:
+1. `cards()` normaliza el título de series a `"<Base> - Temporada <N>"` (número tomado de `-temporada-N.html`, o de "Temporada N" en el texto); los guiones tipográficos `–`/`—` se convierten a `-`. Películas quedan sin sufijo.
+2. `load()` de serie **ya no mezcla las temporadas enlazadas**: carga únicamente los episodios de la ficha pulsada (temporada `defaultSeason` del URL) y conserva el título con "Temporada N" para que detalle y favoritos distingan cada entrada. Log `load SERIE '<titulo>' temporada=N episodios=M`.
+3. `loadLinks()` y el doble Referer siguen igual. Versiones **5** (`build.gradle.kts` + `plugins.json`; `fileSize` 18000 pendiente).
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :BlogdepelisProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y buscar `loki` → deben verse `Loki - Temporada 1` y `Loki - Temporada 2` con sus episodios respectivos.
+
 ## AnimeonsenProvider v22 — posters de favoritos rotos tras reinicio: puerto fijo (22 Dic 2026)
 **Reporte del usuario**: BlogDePelis perfecto. En AnimeOnsen los posters cargan bien al principio, pero tras horas o al día siguiente los favoritos se guardan **sin poster**; antes de los cambios de Cloudflare no pasaba.
 
