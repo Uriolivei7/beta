@@ -7064,3 +7064,28 @@ Versiones **52** en `NetflixmirrorProvider/build.gradle.kts` + `plugins.json`; `
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :NetflixmirrorProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y reproducir The Chosen en Netflix. Esperado: `master tracks audios=13 subs=5 variants=2 codecs=2`, muchas menos líneas `master tracks audios=0...` al inicio, reproducción sin `StuckPlayerException`, y los 13 audios + 5 subtítulos seleccionables. Si aun así aparece `StuckPlayerException`, el siguiente paso es acotar los timeouts del interceptor (connect/read) y revisar si el CDN responde lento a las peticiones de segmento.
+
+## RetrotveProvider — Filemoon (Byse) y OK.ru en Superman 1978 (26 Dic 2026 v79)
+
+**Reporte del usuario**: Superman (1978) da "enlaces no encontrados" en RetroTVE, pero la web muestra dos enlaces: Filemoon (Byse) y Vkvideo/OK.ru.
+
+**Arquitectura verificada en vivo** (`https://retrotve.com/pelicula/superman1/`, `trid=10609`, `trtype=1`):
+- `ul.TPlayerNv` ofrece `Opt1` Filemoon (Latino 1080p) y `Opt2` Vkvideo (Latino 1080p); el iframe base es `https://retrotve.com/?trembed=0&trid=10609&trtype=1`.
+- `trembed=0` → `https://filemoon.to/e/73w8dl1c96la`: **200 `<title>Byse Frontend</title>`** (3856 B).
+- `trembed=1` → `https://vkvideo.ru/video_ext.php?oid=-230293605&id=456239317&hd=2&autoplay=1`: 200 (32 KB) pero **sin `hls`/`urlN`/`m3u8` en el HTML estático** (solo config del player JS + `video.getHashes`); requiere ejecución JS/API de VK.
+- `trembed=2` → `https://mega.nz/file/a1QSDbgQ#...` (proxy local MEGA ya implementado).
+
+**Causa raíz en el código**:
+1. `processPlayerPage` tenía `fixedSrc.contains("filemoon.")` → **`skipping (Byse SPA not extractable)`**, descartando deliberadamente el servidor principal.
+2. `ok.ru` se mandaba a `loadExtractor` global (que suele devolver 0 links por el MP4 progresivo roto, ver OkruProvider v2).
+3. `loadLinks` devolvía `true` siempre, sin contar links emitidos.
+
+**Fix v79**:
+1. Copiado `ByseExtractor.kt` (autocontenido, `ByseHttpExtractor`, retagueado a `RetroTVE`) y nuevo `emitByse(url, pageUrl, serverName, ...)`: si el embed contiene `Byse Frontend`, llama `ByseHttpExtractor().extract(...)` y emite sources + subtítulos con `source = name` y nombre `"$serverName - Byse"`; si dice `video not found`/`video record missing`, omite sin caer a `loadExtractor`.
+2. Nuevo `emitOkruRetro()`: GET `ok.ru/videoembed/{id}` con UA Firefox 135 + Referer/Origin `https://ok.ru/`, parsea `data-options` → `flashvars.metadata.hlsManifestUrl` (HLS con esos headers) y fallback a `videos[]` progresivos.
+3. `extractVKVideo` ampliado con patrón `"urlN":"..."` y fallback a `loadExtractor` con `vkvideo.ru` original además de `vk.com`.
+4. `loadLinks` cuenta los links realmente emitidos (`countingCallback`) y devuelve `emitted > 0`, con log `loadLinks FIN total emitidos=N embeds=M`.
+5. Versiones **79** en `RetrotveProvider/build.gradle.kts` + `plugins.json`; `fileSize` 101190 pendiente de regenerar.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores** en ambos `.kt`. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RetrotveProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v79 y reproducir Superman 1978. Esperado en `adb logcat -s RetrotveProvider:V`: `[Byse] sources=N`, `OK.ru id=... hls=true emitted=true`, `loadLinks FIN total emitidos>=1`. Nota: Vkvideo (`trembed=1`) no expone URLs por HTTP plano y depende del JS de VK; Filemoon/Byse y OK.ru/Mega son las vías resolubles.
