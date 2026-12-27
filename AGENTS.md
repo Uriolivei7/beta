@@ -7089,3 +7089,49 @@ Versiones **52** en `NetflixmirrorProvider/build.gradle.kts` + `plugins.json`; `
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores** en ambos `.kt`. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RetrotveProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v79 y reproducir Superman 1978. Esperado en `adb logcat -s RetrotveProvider:V`: `[Byse] sources=N`, `OK.ru id=... hls=true emitted=true`, `loadLinks FIN total emitidos>=1`. Nota: Vkvideo (`trembed=1`) no expone URLs por HTTP plano y depende del JS de VK; Filemoon/Byse y OK.ru/Mega son las vías resolubles.
+
+### RetrotveProvider v80 — Superman 1978: Byse entrega preview de 60 s y VK sin URLs (26 Dic 2026)
+
+**Log del dispositivo (v79)**: `[Byse] sources=1` → `loadLinks FIN total emitidos=1 embeds=6`; Vkvideo (`vk.com/video_ext.php`, 25920 B) sin patrones → `loadExtractor` 0 links; MEGA falló en ~10 s. El único link Byse reproducía **1 minuto** y mostraba el mensaje *"This website copies videos without permission / To watch this video, open it on the original website in a regular browser"*.
+
+**Verificado en vivo (replicando `ByseHttpExtractor` en Python con ECDSA P-256 + PoW + AES-256-GCM)**:
+- El playback descifrado de `filemoon.to/e/73w8dl1c96la` devuelve **un único source**: `https://edge.m79m3neb.com/hls2/02/12777/5u2v4ctqwuwp_x/master.m3u8?...&p=1` (`backup_url` en `media.harvestreel.com`), `bitrate_kbps=99`, `size_bytes=759555`.
+- Su media playlist tiene **6 segmentos × 10 s = 60 s** (TS válido `0x47`), es decir un **preview de 1 minuto**, no el episodio completo.
+- Probadas 3 combinaciones de `X-Embed-Parent`/`X-Embed-Referer` (`retrotve.com`, `https://filemoon.to/`, `https://filemoon.to/e/73w8dl1c96la`) y `attributes` (`entropy=low`, `{}`): **las tres devuelven exactamente el mismo preview** (`confidence=0.5`, `size=759555`, `p=1`). Es la puerta anti-copia de Byse: el video completo solo se reproduce en el sitio original con navegador real y sesión, no es un header incorrecto.
+- Vkvideo (`vkvideo.ru/video_ext.php?oid=-230293605&id=456239317`): HTML 200 (32 KB) con solo config JS y `video.getHashes`, **0 coincidencias** de `hls`/`urlN`/`m3u8` ni en `vkvideo.ru` ni en `vk.com`; depende de la API/JS de VK y los fingerprints móviles son bloqueados (mismo muro documentado en Pandrama/Danimados).
+
+**Fix v80**: `emitByse()` mide la duración del master/variante con `byseMasterSeconds()` (timeout 8 s) y **omite sources < 180 s**, logueando `[Byse] preview de Ns omitido (video incompleto/anti-leech en origen)` (fail-open si el fetch falla; mismos criterios que Danimados v19). Así no se ofrece un link de 1 minuto como si fuera la película; los Byse completos siguen emitiéndose. Versiones **80** en `RetrotveProvider/build.gradle.kts` + `plugins.json`; `fileSize` 101190 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RetrotveProvider:make --console=plain -q`.
+**Veredicto para Superman 1978**: con las fuentes actuales no hay reproducción completa desde el plugin — Filemoon/Byse entrega solo preview anti-copia, Vkvideo no expone URLs por HTTP plano y Mega falla (cuota/archivo truncado, ver v77/v78). v80 al menos deja el diagnóstico limpio en vez de un link falso de 1 minuto.
+
+## RetrotveProvider — VK resuelto vía API `api.vkvideo.ru` (26 Dic 2026 v81)
+
+**Hallazgo (deobfuscando `core_spa.61272995.js` del embed VK)**: el player web NO usa `al_video.php` ni expone `urlN` en el HTML; llama a `https://api.vkvideo.ru/method/<method>` con token anónimo:
+1. `GET video_ext.php?oid=-230293605&id=456239317` → `window.cur.apiPrefetchCache` trae `video.getHashes` → `{"video":"<viewHash>","csrf":"..."}`.
+2. `POST /method/auth.getAnonymToken` (`client_id=6287487`, `client_secret=QbYic1K3lEV5kTGiqlq2` = cliente web público del propio JS, `scopes=video_anonymous`, `device_id=<uuid>`, `v=5.293`) → `response.token` (`anonym.eyJ...`).
+3. `POST /method/video.getEmbed` (`owner_id`, `video_id`, `hash=viewHash`, `access_token`, `v=5.293`, `module=embed`) → `response.video.files` con `hls_ondemand`, `dash_ondemand`, `mp4_480`, `failover_host`.
+
+**Verificado en vivo (Superman 1978, `duration=10588` s = 2 h 56 m)**: `hls_ondemand` (`vkvd694.okcdn.ru/.../srcAg/CHROME/.../ondemand/hls4_...m3u8`) devuelve **200 `application/x-mpegURL`** con UA Chrome + `Referer: https://vkvideo.ru/`, master con **4 variantes** (256x112 … 852x386, `CODECS` declarados), variante 200 (`#EXTINF:3.003`, 10588.94 s totales) y segmento `s0.ts` **200 `video/MP2T` sync `0x47`**. Con `ExoPlayerLib` o sin headers da `400` cuerpo `10` (firma `srcAg/CHROME`), así que el link lleva UA Chrome en `headers`. La URL incluye `srcIp` del llamador: al pedirla desde el dispositivo se firma con la IP correcta.
+
+**Fix v81 (`RetrotveProvider.kt`)**: nuevo `extractVkApi(url, referer, callback)` con esos 3 pasos; se ejecuta **antes** del `extractVKVideo` antiguo en la rama `vk.com`/`vkvideo`, y emite `"$name VK"` (HLS/DASH) + `"$name VK (MP4)"` con `referer=https://vkvideo.ru/` y `headers` Chrome. Incluye el filtro de preview Byse de v80. `org.json.JSONObject` (nunca kotlinx-serialization), timeouts 15/20 s, `CancellationException` re-lanzada. Versiones **81** en `RetrotveProvider/build.gradle.kts` + `plugins.json`; `fileSize` 101190 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RetrotveProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v81 y reproducir Superman 1978. Esperado en `adb logcat -s RetrotveProvider:V`: `VK API oid=-230293605 id=456239317 dur=10588 hls=true ... emitted=true`, `[Byse] preview de 60s omitido`, `loadLinks FIN total emitidos>=1`, y el link `RetroTVE VK` reproduciendo con UA Chrome (si ExoPlayer usa Cronet/OkHttp con `link.headers`, el master `srcAg/CHROME` responde 200).
+
+## RetrotveProvider / Byse — la web sí reproduce: hash de huella estable desbloquea el video completo (26 Dic 2026 v82)
+
+**Pregunta del usuario**: si Byse no tiene solución, ¿cómo lo reproduce la página web?
+
+**Diagnóstico comparativo (replicando el flujo Byse completo en Python: ECDSA P-256 + attestation + PoW + AES-256-GCM)**:
+- La web carga `filemoon.to/e/<id>` → `/api/videos/<id>/embed/details` → `embed_frame_url` (`ahetxy.org/vjr/<id>`), donde Byse Frontend corre en **Chromium real** con canvas/WebGL/audio reales, cookies de sesión y `Sec-CH-UA` coherentes → `confidence` alta → `/embed/playback` entrega la fuente completa.
+- Nuestro `ByseExtractor.kt` usaba **`randomHash()`** (32 bytes aleatorios nuevos en cada attestation) para canvas/audio/webgl/fonts/codecs y `attributes={"entropy":"low"}` → `confidence=0.5` → Byse respondía preview de 60 s (`size_bytes=759555`, `bitrate=99`, `p=1`) con el aviso *"This website copies videos without permission"*.
+- **Prueba A/B definitiva** sobre `filemoon.to/e/73w8dl1c96la`: cambiando a **hash estable y realista**, `attributes={}` y `sec-ch-ua*`/`Sec-Fetch-*` coherentes con el UA Chrome/146:
+  - `attest conf=0.55`
+  - `size=979121331`, `bitrate=722`, **`p=0`** → **película completa** (vs 759555 B / 99 kbps / p=1 antes).
+- Era detección de **fingerprint incoherente/aleatorio**, no un bloqueo duro ni un header de parent (5 combinaciones de `X-Embed-Parent`/`Origin` entre `retrotve.com`, `filemoon.to` y `ahetxy.org` daban el mismo preview).
+
+**Fix v82 (`ByseExtractor.kt`)**: `buildFingerprint()` usa un `STABLE_HASH` fijo (coherente con Chrome/146 Windows, WebGL NVIDIA RTX 3060, 16 núcleos, `mediaDevices="aapp0vv0"`, `extra.vendor="Google Inc."`), `attributes = emptyMap()` en `ByteAttestRequest`, y `apiHeaders()` añade `sec-ch-ua`, `sec-ch-ua-mobile`, `sec-ch-ua-platform`, `Sec-Fetch-*` y `Origin` del host real (`originHeader`). El filtro de preview v80 (`<180 s`) se mantiene: ahora Byse entrega los 10588 s y **sí emite** el link `RetrotveProvider Opt1 - Byse`. Versiones **82** en `RetrotveProvider/build.gradle.kts` + `plugins.json`; `fileSize` 101190 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RetrotveProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v82 y reproducir Superman 1978. Esperado: `[Byse] attest ok ... confidence=0.55`, `[Byse] sources=1`, sin `preview de 60s omitido`, y `loadLinks FIN total emitidos>=2` (Byse completo + `RetroTVE VK` de v81).

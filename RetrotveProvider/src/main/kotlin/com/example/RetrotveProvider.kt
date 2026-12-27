@@ -10,6 +10,8 @@ import org.jsoup.nodes.Element
 import android.util.Log
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.cloudstream3.utils.Qualities
+import org.json.JSONObject
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 
 class RetrotveProvider : MainAPI() {
@@ -253,6 +255,89 @@ class RetrotveProvider : MainAPI() {
         }
     }
 
+    private suspend fun extractVkApi(url: String, referer: String, callback: (ExtractorLink) -> Unit): Boolean {
+        val ids = Regex("""[?&]oid=(-?\d+)""").find(url)?.groupValues?.get(1)
+        val vid = Regex("""[?&]id=(\d+)""").find(url)?.groupValues?.get(1)
+        if (ids == null || vid == null) return false
+        val vkHeaders = mapOf(
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+            "Referer" to "https://vkvideo.ru/",
+            "Origin" to "https://vkvideo.ru"
+        )
+        val streamHeaders = vkHeaders
+        return try {
+            val embedUrl = "https://vkvideo.ru/video_ext.php?oid=$ids&id=$vid&hd=2&autoplay=1"
+            val page = app.get(embedUrl, headers = vkHeaders + ("Referer" to referer), timeout = 15L).text
+            val hashes = Regex("""\{"method":"video\.getHashes".*?"response":(\{.*?\})\}""")
+                .find(page)?.groupValues?.get(1)
+            val viewHash = hashes?.let { runCatching { JSONObject(it).optString("video") }.getOrNull() }
+            if (viewHash.isNullOrBlank()) {
+                Log.w("RetrotveProvider", "VK API: sin viewHash en embed len=${page.length}")
+                return false
+            }
+            val api = "https://api.vkvideo.ru/method/"
+            val tokenResp = app.post(
+                "${api}auth.getAnonymToken",
+                headers = vkHeaders,
+                data = mapOf(
+                    "client_id" to "6287487",
+                    "client_secret" to "QbYic1K3lEV5kTGiqlq2",
+                    "scopes" to "video_anonymous",
+                    "device_id" to UUID.randomUUID().toString(),
+                    "v" to "5.293"
+                ),
+                timeout = 15L
+            ).text
+            val token = JSONObject(tokenResp).optJSONObject("response")?.optString("token").orEmpty()
+            if (token.isBlank()) {
+                Log.w("RetrotveProvider", "VK API: sin token anonimo: ${tokenResp.take(160)}")
+                return false
+            }
+            val embedResp = app.post(
+                "${api}video.getEmbed",
+                headers = vkHeaders,
+                data = mapOf(
+                    "owner_id" to ids,
+                    "video_id" to vid,
+                    "hash" to viewHash,
+                    "access_token" to token,
+                    "v" to "5.293",
+                    "module" to "embed"
+                ),
+                timeout = 20L
+            ).text
+            val video = JSONObject(embedResp).optJSONObject("response")?.optJSONObject("video")
+            val files = video?.optJSONObject("files")
+            val hls = files?.optString("hls_ondemand").orEmpty()
+                .ifBlank { files?.optString("dash_ondemand").orEmpty() }
+            val mp4 = files?.optString("mp4_480").orEmpty()
+            var emitted = false
+            if (hls.startsWith("http")) {
+                val type = if (hls.contains(".mpd")) ExtractorLinkType.DASH else ExtractorLinkType.M3U8
+                callback(newExtractorLink(name, "$name VK", hls, type) {
+                    this.referer = "https://vkvideo.ru/"
+                    this.headers = streamHeaders
+                    this.quality = Qualities.Unknown.value
+                })
+                emitted = true
+            }
+            if (mp4.startsWith("http")) {
+                callback(newExtractorLink(name, "$name VK (MP4)", mp4, ExtractorLinkType.VIDEO) {
+                    this.referer = "https://vkvideo.ru/"
+                    this.headers = streamHeaders
+                    this.quality = Qualities.P480.value
+                })
+                emitted = true
+            }
+            Log.d("RetrotveProvider", "VK API oid=$ids id=$vid dur=${video?.optInt("duration")} hls=${hls.startsWith("http")} mp4=${mp4.startsWith("http")} emitted=$emitted")
+            emitted
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w("RetrotveProvider", "VK API fallo: ${e::class.simpleName}: ${e.message}")
+            false
+        }
+    }
+
     private suspend fun extractVKVideo(url: String, referer: String, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit) {
         try {
             val fixedUrl = url.replace("vkvideo.ru", "vk.com")
@@ -391,6 +476,13 @@ class RetrotveProvider : MainAPI() {
             Log.d("RetrotveProvider", "[Byse] sources=${sources.size}")
             var found = false
             for (s in sources) {
+                if (s.url.contains(".m3u8") || s.url.contains("master.txt")) {
+                    val secs = byseMasterSeconds(s.url, "$origin/")
+                    if (secs != null && secs < 180f) {
+                        Log.w("RetrotveProvider", "[Byse] preview de ${secs.toInt()}s omitido (video incompleto/anti-leech en origen)")
+                        continue
+                    }
+                }
                 for (sub in s.subtitles) subtitleCallback(sub)
                 val type = if (s.url.contains(".m3u8") || s.url.contains("master.txt")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                 callback(newExtractorLink(name, "$serverName - Byse", s.url, type) {
@@ -400,11 +492,43 @@ class RetrotveProvider : MainAPI() {
                 })
                 found = true
             }
+            if (!found) Log.w("RetrotveProvider", "[Byse] sin fuentes reproducibles (preview o video muerto en origen)")
             found
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.w("RetrotveProvider", "[Byse] error: ${e.message}")
             false
+        }
+    }
+
+    private suspend fun byseMasterSeconds(masterUrl: String, referer: String): Float? {
+        return try {
+            val headers = mapOf(
+                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+                "Referer" to referer
+            )
+            var text = app.get(masterUrl, headers = headers, timeout = 8L).text
+            val variants = text.lines().filter { it.trim().startsWith("http") }
+            if (variants.isEmpty()) {
+                val dur = Regex("""#EXTINF:([\d.]+)""").findAll(text).sumOf { it.groupValues[1].toDoubleOrNull() ?: 0.0 }
+                if (dur > 0) return dur.toFloat()
+                val firstVariant = text.lines().firstOrNull { it.contains("URI=\"http") }
+                    ?.let { Regex("""URI="([^"]+)"""").find(it)?.groupValues?.get(1) }
+                if (!firstVariant.isNullOrBlank()) {
+                    val abs = if (firstVariant.startsWith("http")) firstVariant
+                    else java.net.URL(java.net.URL(masterUrl), firstVariant).toString()
+                    text = app.get(abs, headers = headers, timeout = 8L).text
+                }
+            } else {
+                val abs = if (variants.first().trim().startsWith("http")) variants.first().trim()
+                else java.net.URL(java.net.URL(masterUrl), variants.first().trim()).toString()
+                text = app.get(abs, headers = headers, timeout = 8L).text
+            }
+            val total = Regex("""#EXTINF:([\d.]+)""").findAll(text).sumOf { it.groupValues[1].toDoubleOrNull() ?: 0.0 }
+            if (total > 0) total.toFloat() else null
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            null
         }
     }
 
@@ -512,8 +636,10 @@ class RetrotveProvider : MainAPI() {
                         emitOkruRetro(fixedSrc, playerUrl, callback)
                     }
                     fixedSrc.contains("vk.com") || fixedSrc.contains("vkvideo") -> {
-                        Log.d("RetrotveProvider", "-> VKVideo: using custom extractor for: $fixedSrc")
-                        extractVKVideo(fixedSrc, playerUrl, subtitleCallback, callback)
+                        Log.d("RetrotveProvider", "-> VKVideo: using API extractor for: $fixedSrc")
+                        if (!extractVkApi(fixedSrc, playerUrl, callback)) {
+                            extractVKVideo(fixedSrc, playerUrl, subtitleCallback, callback)
+                        }
                     }
                     fixedSrc.contains("tokyvideo.com") -> {
                         Log.d("RetrotveProvider", "-> TokyoVideo: using custom extractor for: $fixedSrc")
