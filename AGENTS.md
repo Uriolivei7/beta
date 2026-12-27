@@ -6468,6 +6468,25 @@ El master de `blush.9bg.net` declara `BANDWIDTH` multiplicado por 1000 (`6863290
 Huella `BUILD v3 cargado - BANDWIDTH saneado para ExoPlayer`, versión **3** (`fileSize: 0` pendiente). Kotlin aislado: **0 errores**. Comando: `.\gradlew.bat :BlogdepelisProvider:make --console=plain -q`.
 **Pendiente**: compilar/subir, actualizar `fileSize`, instalar y reproducir High School Musical 2; esperado `master BANDWIDTH saneado` y reproducción sin error.
 
+### BlogdepelisProvider v4 — soporte de series con episodios (26 Dic 2026)
+
+**Reporte del usuario**: BlogDePelis también tiene series, pero salían como películas sin episodios.
+
+**Arquitectura verificada en vivo**:
+- Series viven en páginas `https://blogdepelis.net/<slug>-temporada-<N>.html` (p. ej. `campus-drivers-temporada-1.html`, `stranger-things-temporada-1.html` … `-5.html`); películas en `<slug>.html` (p. ej. `high-school-musical-2.html`).
+- `<header class="watch-heading">` distingue `<span>SERIE</span>` vs `<span>PELÍCULA</span>`, con `h1.watch-heading__title` (incluye `<span class="watch-heading__season"> Temporada N</span>`) y `.watch-heading__meta` (★ nota, año, HD).
+- Cada episodio es un `<button class="server-button" data-iframe="&lt;iframe src=&quot;https://paulinito.com/player/.../&quot;...&gt;">T1X1</button>` (HTML-escapeado); el texto `T1X1`/`T1X2` codifica temporada y episodio. La página enlaza además las demás temporadas del mismo slug.
+- El doble Referer se mantiene: embed `paulinito.com/player/...` exige `Referer: https://blogdepelis.net/`; CDN `*.9bg.net` exige `Referer: https://paulinito.com/`.
+
+**Fix v4 (`BlogdepelisProvider.kt`)**:
+1. `Card` gana `isSeries` (por `-temporada-N.html` o "Temporada" en `aria-label`/título); `toSearchResponse()` emite `newTvSeriesSearchResponse` / `newMovieSearchResponse` según corresponda. `getMainPage` separa filas "Series" y "Películas".
+2. `load()` detecta SERIE por `<span>SERIE</span>`, presencia de `button[data-iframe]` o patrón `-temporada-N.html`: limpia "Temporada N" del título, lee poster/plot/año/score y construye `newTvSeriesLoadResponse(TvType.TvSeries, episodes)` desde `parseEpisodeButtons()` de la temporada actual **y de las demás temporadas enlazadas** (hasta 12, dedupe por `season|episode`, ordenadas). Cada `Episode` lleva `data = https://paulinito.com/player/.../` directo. Sin cambios para películas (`newMovieLoadResponse`).
+3. `loadLinks()` usa directamente `data` cuando ya es un embed `/player/`, sin re-fetchear la página de temporada; mantiene `siteHeaders` para el embed y `Referer: https://paulinito.com/` + `BANDWIDTH` saneado para el CDN.
+4. `tvTypes` += `TvSeries`, `Cartoon` en `build.gradle.kts` y `plugins.json`; versiones **4** (`fileSize` 18000 pendiente de regenerar).
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :BlogdepelisProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir Campus Drivers o Stranger Things → debe salir como serie con temporadas y episodios (`T1X1`…), y reproducir un episodio. Logs: `adb logcat -s BlogDePelis:V` → `load SERIE '<titulo>' temporadas=N episodios=M` y `loadLinks emitidos=1 origin=paulinito.com`.
+
 ## AnimeonsenProvider v22 — posters de favoritos rotos tras reinicio: puerto fijo (22 Dic 2026)
 **Reporte del usuario**: BlogDePelis perfecto. En AnimeOnsen los posters cargan bien al principio, pero tras horas o al día siguiente los favoritos se guardan **sin poster**; antes de los cambios de Cloudflare no pasaba.
 
