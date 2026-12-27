@@ -6499,6 +6499,17 @@ Huella `BUILD v3 cargado - BANDWIDTH saneado para ExoPlayer`, versión **3** (`f
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :BlogdepelisProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y buscar `loki` → deben verse `Loki - Temporada 1` y `Loki - Temporada 2` con sus episodios respectivos.
 
+### BlogdepelisProvider v6 — póster y título del hero slider del home (26 Dic 2026)
+
+**Síntoma (usuario)**: en `getMainPage`, las primeras películas salían solo con "Reproducir" y sin póster; el título y póster aparecían recién desde "Ne Zha 2".
+
+**Causa raíz (verificada en el HTML real)**: las primeras 5 entradas son el hero slider `<article class="home-hero home-hero-slide" data-hero-background="https://image.tmdb.org/t/p/w1280/..."><h1>Frutos prohibidos</h1>...<a class="button button--primary" href="...">▶ Reproducir</a></article>`. No tienen `<img>` ni `aria-label` de título, así que `cards()` tomaba el texto del botón ("Reproducir") y `poster=null`. Desde `ne-zha-2-el-renacer-del-alma.html` empiezan las tarjetas `.bdp-card` con `aria-label` e `img.bdp-card__poster`.
+
+**Fix v6**: `cards()` primero recorre `article[data-hero-background]`, toma el título de `h1`, el enlace de `a.button--primary[href]` y el póster de `data-hero-background` (con `/w1280/` → `/w500/` para aligerar), y luego añade las tarjetas normales con dedupe por URL base. Verificado sobre el home real: 5 hero cards (`Frutos prohibidos`, `Misiones cruzadas 2`, `Las nuevas desventuras de Cliff Booth`, `Pepita la pistolera`, `Wildwood: El bosque salvaje`) con póster, seguidas de `ne-zha-2...`. Nuevo log `cards total=... hero=[...]`. Versiones **6** (`build.gradle.kts` + `plugins.json`; `fileSize` 18000 pendiente).
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :BlogdepelisProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: compilar/subir cs3, actualizar `fileSize`, instalar y abrir el home → las 5 primeras películas deben mostrar título real y póster, sin entradas "Reproducir".
+
 ## AnimeonsenProvider v22 — posters de favoritos rotos tras reinicio: puerto fijo (22 Dic 2026)
 **Reporte del usuario**: BlogDePelis perfecto. En AnimeOnsen los posters cargan bien al principio, pero tras horas o al día siguiente los favoritos se guardan **sin poster**; antes de los cambios de Cloudflare no pasaba.
 

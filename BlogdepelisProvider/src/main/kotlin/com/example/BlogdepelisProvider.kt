@@ -26,6 +26,7 @@ class BlogdepelisProvider : MainAPI() {
     private val paulinitoReferer = "https://paulinito.com/"
     private val streamRegex = Regex("""["']file["']\s*:\s*["']([^"']+\.m3u8[^"']*)["']""", RegexOption.IGNORE_CASE)
     private val bandwidthRegex = Regex("""BANDWIDTH=(\d+)""")
+    private val cardUrlRegex = Regex("""^https://blogdepelis\.net/[a-z0-9-]+\.html(#.*)?$""")
     private val seasonUrlRegex = Regex("""-temporada-(\d+)\.html$""")
     private val epLabelRegex = Regex("""T(\d+)\s*X\s*(\d+)""", RegexOption.IGNORE_CASE)
     private val iframeSrcRegex = Regex("""src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
@@ -224,9 +225,19 @@ class BlogdepelisProvider : MainAPI() {
 
     private fun cards(doc: Document): List<Card> {
         val seen = HashSet<String>()
-        return doc.select("a[href]").mapNotNull { a ->
+        val result = mutableListOf<Card>()
+        doc.select("article[data-hero-background]").forEach { hero ->
+            val title = hero.selectFirst("h1")?.text()?.trim() ?: return@forEach
+            val href = hero.selectFirst("a.button--primary[href], a[href]")?.attr("abs:href") ?: return@forEach
+            val base = href.substringBefore("#")
+            if (!base.matches(cardUrlRegex) || !seen.add(base)) return@forEach
+            val bg = hero.attr("data-hero-background").takeIf { it.startsWith("http") }
+                ?.replace("/w1280/", "/w500/")
+            result.add(Card(base, title, bg, false))
+        }
+        result.addAll(doc.select("a[href]").mapNotNull { a ->
             val href = a.attr("abs:href")
-            if (!href.matches(Regex("""^https://blogdepelis\.net/[a-z0-9-]+\.html(#.*)?$"""))) return@mapNotNull null
+            if (!href.matches(cardUrlRegex)) return@mapNotNull null
             val base = href.substringBefore("#")
             if (!seen.add(base)) return@mapNotNull null
             val img = a.selectFirst("img") ?: a.parent()?.selectFirst("img")
@@ -245,6 +256,8 @@ class BlogdepelisProvider : MainAPI() {
             val poster = img?.attr("abs:src")?.takeIf { it.startsWith("http") }
                 ?: img?.attr("abs:data-src")?.takeIf { it.startsWith("http") }
             Card(base, title.ifBlank { rawTitle }, poster, isSeries)
-        }.filter { it.title.isNotBlank() }
+        }.filter { it.title.isNotBlank() })
+        Log.d(tag, "cards total=${result.size} hero=${result.take(5).map { it.title }}")
+        return result
     }
 }
