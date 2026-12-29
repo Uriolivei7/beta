@@ -7135,3 +7135,16 @@ Versiones **52** en `NetflixmirrorProvider/build.gradle.kts` + `plugins.json`; `
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RetrotveProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v82 y reproducir Superman 1978. Esperado: `[Byse] attest ok ... confidence=0.55`, `[Byse] sources=1`, sin `preview de 60s omitido`, y `loadLinks FIN total emitidos>=2` (Byse completo + `RetroTVE VK` de v81).
+
+## LacartoonsProvider — Pokémon: emitir ambos CDNs de Turbovio + logs de etapa (28 Dic 2026 v30)
+
+**Reporte del usuario**: "enlaces no encontrados", en específico Pokémon.
+
+**Verificado en vivo**: `https://www.lacartoons.com/serie/39` = **Pokemon** (276 episodios, `/serie/capitulo/2435?t=1` …). Muestreados 8 episodios: todos tienen `<iframe src="https://cubeembed.rpmvid.com/#<hash>">` → `/api/public/resolve?file1=<hash>` → `https://turboembed.com/<slug>` → `/api/stream/tracking?c=<AES-CBC(slug, host)>` **204 con header `x-tracking`** → JSON descifrado con `stream.hls` **y `stream.hls_alt`** (dos CDNs distintos, p. ej. `s9.brightbridgeholdings.store` y `s9.goldenfieldinnovation.site`), además de `ads` y `player_ui`.
+- El master `hls` (`master.txt`) y su variante/segmentos responden **200** con `User-Agent: Chrome/146`, `Referer/Origin: https://turboembed.com/`; sin headers da **403 Cloudflare**. Nuestro link ya lleva esos headers.
+- El código v29 solo leía `hls` (`listOf("hls","tiktok","direct").firstOrNull`) y descartaba `hls_alt`: si el primer CDN está bloqueado desde la IP móvil, no quedaba alternativa.
+
+**Fix v30 (`CartoonsExtractor.kt`)**: `resolveTurbovio` devuelve `TurbovioResolved(streamUrls, ...)` con **todos** los campos `hls`, `hls_alt`, `tiktok`, `direct` válidos y distintos; `getUrl` emite uno por enlace (`Cubeembed`, `Cubeembed (Alt 1)`…), todos con `referer=https://turboembed.com/`, UA Chrome/146, Origin y `Accept`. Logs nuevos: `resolve api http=... len=... file1=...`, `sin x-tracking (http ...) host=... slug=...`, `stream sin ... keys=[...]`, `Turbovio src host=...` por variante. Versiones **30** en `LacartoonsProvider/build.gradle.kts` + `plugins.json`; `fileSize` 15000 pendiente de regenerar.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :LacartoonsProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v30, abrir un episodio de Pokémon y pegar las líneas `LACartoonsProvider` + `Cubeembed` desde `loadLinks called` hasta `loadLinks returning`. Si sigue en 0, esas líneas dirán si falla `resolve api` (HTTP/challenge desde la IP móvil), `x-tracking` (tracking bloqueado) o si ya emite y el fallo pasa al CDN (entonces probar `(Alt 1)`).

@@ -229,7 +229,7 @@ object MegaExtractor {
 
         fun fetchChunkOnDemand(ci: Int): Boolean {
             if (!ondemandFetching.add(ci)) {
-                // Another serve thread is already fetching this chunk
+
                 return waitForChunk(ci, 20000L)
             }
             try {
@@ -348,7 +348,7 @@ object MegaExtractor {
         Thread {
             try {
                 val startTime = System.currentTimeMillis()
-                // UFA unlock (for auth) — URL already captured in extractMegaUrl
+
                 if (faHash != null) performUfaUnlock(faHash, 0)
 
                 if (stream.ufaUrl != null) {
@@ -362,8 +362,6 @@ object MegaExtractor {
 
                     val lastChunk = totalChunks - 1
 
-                    // STEP 1: Fetch CDN URLs and download chunk 0 IMMEDIATELY
-                    // (before probe — ExoPlayer times out after ~30s)
                     Log.d(TAG, "Phase 1: fetching CDN URLs + downloading chunk 0 immediately")
                     downloadChunkWithFreshUrl(stream, raf, 0, aesKey, baseIv, fileId, faHash)
 
@@ -499,13 +497,13 @@ object MegaExtractor {
         val maxRetries = 30
         while (retries < maxRetries && !stream.failed) {
             try {
-                // Fetch CDN URLs if we don't have any yet
+
                 if (stream.cdnUrls.isEmpty()) {
                     Log.d(TAG, "Fetching CDN URLs for $fileId")
                     val urls = getDownloadUrls(fileId)
                     if (urls.isEmpty()) {
                         if (stream.cdnUrl == null) {
-                            // If no CDN URLs at all, try UFA URL as last resort
+
                             if (stream.ufaUrl != null) {
                                 Log.d(TAG, "No CDN URLs, using UFA URL as fallback")
                                 stream.cdnUrls = listOf(stream.ufaUrl!!)
@@ -519,31 +517,28 @@ object MegaExtractor {
                         }
                     } else {
                         stream.cdnUrls = urls
-                        // For multi-CDN: start at CDN #1 (known ftyp shard) to avoid garbage from CDN #0
                         stream.cdnUrlIndex = if (urls.size > 1) 1 else 0
                         stream.cdnUrl = urls[stream.cdnUrlIndex]
                         Log.d(TAG, "Got ${urls.size} CDN URL(s), starting at CDN #${stream.cdnUrlIndex}: ${stream.cdnUrl!!.removePrefix("https://").take(40)}")
-                        // NOTE: shard probe is done in backgroundDownloader (not here) to avoid blocking chunk 0
                     }
                 }
 
-                // On retries, cycle through all CDN URLs
                 if (retries > 0) {
                     var freshFetched = false
                     if (retries % 5 == 0) {
                         Log.d(TAG, "Getting fresh CDN URLs (attempt $retries)")
                         val freshUrls = getDownloadUrls(fileId)
-                    if (freshUrls.isNotEmpty()) {
-                        stream.cdnUrls = freshUrls
-                        stream.cdnUrlIndex = 0
-                        stream.cdnUrl = freshUrls[0]
-                        freshFetched = true
-                        Log.d(TAG, "Fresh URLs (${freshUrls.size}):")
-                        freshUrls.forEachIndexed { i, u ->
-                            val h = u.removePrefix("https://").takeWhile { it != '/' }
-                            Log.d(TAG, "  Fresh #$i: $h")
-                        }
-                            // Re-probe shards with fresh URLs
+                        if (freshUrls.isNotEmpty()) {
+                            stream.cdnUrls = freshUrls
+                            stream.cdnUrlIndex = 0
+                            stream.cdnUrl = freshUrls[0]
+                            freshFetched = true
+                            Log.d(TAG, "Fresh URLs (${freshUrls.size}):")
+                            freshUrls.forEachIndexed { i, u ->
+                                val h = u.removePrefix("https://").takeWhile { it != '/' }
+                                Log.d(TAG, "  Fresh #$i: $h")
+                            }
+
                             if (freshUrls.size > 1) {
                                 stream.shardOffsets = probeShardOffsets(freshUrls, aesKey, baseIv, stream.fileSize)
                             }
@@ -565,19 +560,18 @@ object MegaExtractor {
                 val end = stream.chunkEnd(ci)
                 val shardOffsets = stream.shardOffsets
 
-                // Build sub-chunks: split cross-shard chunks across multiple CDN URLs
                 data class SubChunk(val filePos: Long, val fileSize: Long, val cdnUrl: String, val relStart: Long, val relEnd: Long)
                 val subChunks = mutableListOf<SubChunk>()
 
                 if (shardOffsets.size > 1) {
-                    // Build sorted shard list with end offsets
+
                     val sortedShards = shardOffsets.entries.sortedBy { it.value }
                     var pos = start
                     for (i in sortedShards.indices) {
                         if (pos > end) break
                         val shardStart = sortedShards[i].value
                         val shardEnd = if (i + 1 < sortedShards.size) sortedShards[i + 1].value - 1 else Long.MAX_VALUE
-                        // Bytes of this chunk that fall within this shard
+
                         val overlapStart = pos.coerceAtLeast(shardStart)
                         val overlapEnd = end.coerceAtMost(shardEnd)
                         if (overlapStart <= overlapEnd) {
@@ -599,7 +593,6 @@ object MegaExtractor {
                     }
                 }
 
-                // Download each sub-chunk
                 var totalWritten = 0L
                 var firstBytes: ByteArray? = null
                 var failedSubChunk = false
@@ -622,26 +615,26 @@ object MegaExtractor {
                         setRequestProperty("Referer", "https://mega.nz/")
                         instanceFollowRedirects = true
                     }
-val code = conn.responseCode
-                if (code == 509) {
-                    conn.disconnect()
-                    Log.w(TAG, "509 from CDN for chunk $ci (attempt $retries) - trying UFA URL (different rate-limit bucket)...")
-                    if (subChunks.size == 1 && tryDownloadFromUfa(stream, raf, ci, start, end, aesKey, baseIv)) {
-                        return
+                    val code = conn.responseCode
+                    if (code == 509) {
+                        conn.disconnect()
+                        Log.w(TAG, "509 from CDN for chunk $ci (attempt $retries) - trying UFA URL (different rate-limit bucket)...")
+                        if (subChunks.size == 1 && tryDownloadFromUfa(stream, raf, ci, start, end, aesKey, baseIv)) {
+                            return
+                        }
+                        retries++
+
+                        val delay = when {
+                            retries <= 2 -> FIVE_ZERO_NINE_DELAY_MS
+                            retries <= 5 -> FIVE_ZERO_NINE_DELAY_MS + (retries - 2) * 5000L
+                            retries <= 8 -> 30000L + (retries - 5) * 10000L
+                            else -> (120000L).coerceAtMost(FIVE_ZERO_NINE_DELAY_MS * retries)
+                        }
+                        Log.w(TAG, "509 chunk $ci ($retries/$maxRetries), waiting ${delay / 1000}s (IP bandwidth throttle)...")
+                        Thread.sleep(delay)
+                        failedSubChunk = true
+                        break
                     }
-                    retries++
-                    // Exponential backoff: 15s, 15s, 20s, 25s, 30s, 40s, 50s, 60s, 90s, 120s
-                    val delay = when {
-                        retries <= 2 -> FIVE_ZERO_NINE_DELAY_MS
-                        retries <= 5 -> FIVE_ZERO_NINE_DELAY_MS + (retries - 2) * 5000L
-                        retries <= 8 -> 30000L + (retries - 5) * 10000L
-                        else -> (120000L).coerceAtMost(FIVE_ZERO_NINE_DELAY_MS * retries)
-                    }
-                    Log.w(TAG, "509 chunk $ci ($retries/$maxRetries), waiting ${delay / 1000}s (IP bandwidth throttle)...")
-                    Thread.sleep(delay)
-                    failedSubChunk = true
-                    break
-                }
                     if (code == 416) {
                         conn.disconnect()
                         if (subChunks.size == 1) {
@@ -652,7 +645,7 @@ val code = conn.responseCode
                     }
                     if (code !in listOf(200, 206)) {
                         conn.disconnect()
-                        // Fast-fail: 302/redirect means wrong CDN shard — try next immediately
+
                         if (code == 302 || code == 301) {
                             Log.w(TAG, "Chunk $ci: HTTP $code from CDN (wrong shard), trying next immediately")
                             failedSubChunk = true
@@ -697,7 +690,7 @@ val code = conn.responseCode
                         }
                         totalWritten += subWritten
 
-                        // For cross-shard: verify sub-chunk size
+
                         if (subChunks.size > 1 && subWritten < sc.fileSize) {
                             Log.w(TAG, "Sub[$si] incomplete: got $subWritten/${sc.fileSize} bytes")
                             retries++
@@ -717,12 +710,11 @@ val code = conn.responseCode
                     Log.d(TAG, "Chunk 0 first 32 bytes: $hex | $ascii")
                 }
 
-                // For non-chunk0: detect incomplete or 0-byte CDN response (shard mismatch)
                 if (ci > 0) {
                     val expectedSize = end - start + 1
                     if (totalWritten == 0L) {
                         Log.w(TAG, "Chunk $ci got 0 bytes (range=$start-$end, expected=$expectedSize)")
-                        // Fast-fail: 0 bytes likely means wrong shard — try next CDN immediately
+
                         if (stream.cdnUrls.size > 1) {
                             retries++
                             break
@@ -733,8 +725,7 @@ val code = conn.responseCode
                     } else if (totalWritten < expectedSize) {
                         Log.w(TAG, "Chunk $ci incomplete: got $totalWritten/$expectedSize bytes, retrying")
                         stream.writtenBytes.addAndGet(-totalWritten)
-                        // No truncate: setLength() here destroys data written by parallel shard threads
-                        // Fast-fail: very small response likely means wrong shard
+
                         if (totalWritten < 1024 && stream.cdnUrls.size > 1) {
                             retries++
                             break
@@ -745,7 +736,6 @@ val code = conn.responseCode
                     }
                 }
 
-                // After chunk 0: validate MP4 signature
                 if (ci == 0 && firstBytes != null && !isMp4Signature(firstBytes)) {
                     stream.writtenBytes.addAndGet(-totalWritten)
                     if (stream.cdnUrls.size > 1 && stream.cdnUrlIndex < stream.cdnUrls.size - 1) {
@@ -762,42 +752,37 @@ val code = conn.responseCode
                         return
                     }
 
-                    // Log first encrypted bytes hex for debugging
                     stream.firstEncryptedBytes?.let { enc ->
                         val encHex = enc.take(64).joinToString("") { "%02x".format(it) }
                         Log.d(TAG, "First 64 encrypted bytes: $encHex")
                     }
 
-                    // Derivation: name → (aesKey, baseIv, useAdditiveCounter)
-                    // useAdditiveCounter=true means iv[8..15] has initial counter, block counter ADDED to it
-                    // useAdditiveCounter=false means iv[8..15] is REPLACED by block counter
                     data class FallbackDeriv(val name: String, val aesKey: ByteArray, val baseIv: ByteArray, val additiveCounter: Boolean)
 
                     val fallbacks = listOf(
-                        // SDK: key=first16, IV=last16 (full), counter ADDITIVE
+
                         FallbackDeriv("sdk-fulliv", rawKey.copyOf(16), rawKey.copyOfRange(16, 32), true),
-                        // XOR key + full IV
+
                         FallbackDeriv("xor-fulliv", ByteArray(16).also { for (i in 0 until 16) it[i] = (rawKey[i].toInt() xor rawKey[i + 16].toInt()).toByte() }, rawKey.copyOfRange(16, 32), true),
-                        // SDK: key=first16, IV=nonce(8)+zeros, counter REPLACES
+
                         FallbackDeriv("sdk-nonceonly", rawKey.copyOf(16), ByteArray(16).also { System.arraycopy(rawKey, 16, it, 0, 8) }, false),
-                        // XOR key + nonce only
+
                         FallbackDeriv("xor-nonceonly", ByteArray(16).also { for (i in 0 until 16) it[i] = (rawKey[i].toInt() xor rawKey[i + 16].toInt()).toByte() }, ByteArray(16).also { System.arraycopy(rawKey, 16, it, 0, 8) }, false),
-                        // key=first16, IV=zeros (full zeros)
+
                         FallbackDeriv("sdk-zerosIv", rawKey.copyOf(16), ByteArray(16), false),
-                        // key=XOR, IV=nonce+zeros2 reversed (nonce from first half)
+
                         FallbackDeriv("xor-reversedNonce", ByteArray(16).also { for (i in 0 until 16) it[i] = (rawKey[i].toInt() xor rawKey[i + 16].toInt()).toByte() }, ByteArray(16).also { System.arraycopy(rawKey, 0, it, 0, 8) }, false),
-                        // key=first16, IV=nonce from first half + counter from second half
+
                         FallbackDeriv("sdk-reversedNonceFull", rawKey.copyOf(16), ByteArray(16).also { System.arraycopy(rawKey, 0, it, 0, 8); System.arraycopy(rawKey, 24, it, 8, 8) }, true),
-                        // key=XOR, IV=nonce from first half + counter from second half
+
                         FallbackDeriv("xor-reversedNonceFull", ByteArray(16).also { for (i in 0 until 16) it[i] = (rawKey[i].toInt() xor rawKey[i + 16].toInt()).toByte() }, ByteArray(16).also { System.arraycopy(rawKey, 0, it, 0, 8); System.arraycopy(rawKey, 24, it, 8, 8) }, true),
-                        // key=full32 truncated to16, IV=last16
+
                         FallbackDeriv("full32to16-fulliv", rawKey.copyOf(16), rawKey.copyOfRange(16, 32), false)
                     )
 
                     for (fb in fallbacks) {
                         Log.d(TAG, "Trying: ${fb.name}, key=${fb.aesKey.joinToString("") { "%02x".format(it) }}, iv=${fb.baseIv.joinToString("") { "%02x".format(it) }}, additive=${fb.additiveCounter}")
 
-                        // Use shard-relative range for fallback too
                         val fallbackShardOffset = stream.shardOffsets[stream.cdnUrl] ?: 0L
                         val fallbackRelStart = start - fallbackShardOffset
                         val fallbackRelEnd = end - fallbackShardOffset
@@ -819,7 +804,7 @@ val code = conn.responseCode
                         val retryIv = fb.baseIv.copyOf()
                         val retryBlockNum = start / 16
                         if (fb.additiveCounter) {
-                            // ADD block counter to existing iv[8..15] (big-endian)
+
                             var carry = retryBlockNum
                             for (i in 15 downTo 8) {
                                 val sum = (retryIv[i].toInt() and 0xFF) + (carry and 0xFF)
@@ -827,7 +812,7 @@ val code = conn.responseCode
                                 carry = (carry shr 8) + (sum shr 8)
                             }
                         } else {
-                            // REPLACE iv[8..15] with block counter
+
                             retryIv[8] = ((retryBlockNum shr 56) and 0xFF).toByte()
                             retryIv[9] = ((retryBlockNum shr 48) and 0xFF).toByte()
                             retryIv[10] = ((retryBlockNum shr 40) and 0xFF).toByte()
@@ -883,8 +868,7 @@ val code = conn.responseCode
             } catch (e: Exception) {
                 retries++
                 Log.w(TAG, "Chunk $ci error ($retries/$maxRetries): ${e.message}")
-                // Fast-fail for connection errors (likely wrong shard): 1s delay
-                // Slow down for genuine errors: 3s × retries
+
                 val isConnectionError = e.message?.contains("302") == true || e.message?.contains("Connect") == true
                 val delay = if (isConnectionError && stream.cdnUrls.size > 1) 1000L else (3000L * retries.coerceAtMost(5))
                 Thread.sleep(delay)
@@ -1011,7 +995,6 @@ val code = conn.responseCode
 
             Log.d(TAG, "Stream proxy started on port $port")
 
-            // Heartbeat: log every 5s to confirm proxy alive + persist progress bitmap
             Thread {
                 try {
                     while (!serverSocket.isClosed && !stream.downloadComplete.get() && !stream.failed) {
@@ -1054,7 +1037,6 @@ val code = conn.responseCode
                 val useAesKey = stream.resolvedAesKey ?: aesKey
                 val useBaseIv = stream.resolvedBaseIv ?: baseIv
 
-                // Build sub-chunks: split cross-shard chunks across the correct shard URLs
                 data class SubChunk(val filePos: Long, val fileSize: Long, val cdnUrl: String, val relStart: Long, val relEnd: Long)
                 val subChunks = mutableListOf<SubChunk>()
                 val sortedShards = stream.shardOffsets.entries.sortedBy { it.value }
@@ -1086,7 +1068,6 @@ val code = conn.responseCode
                     }
                 }
 
-                // Download each sub-chunk
                 var totalWritten = 0L
                 var failedSubChunk = false
                 for ((si, sc) in subChunks.withIndex()) {
@@ -1210,7 +1191,7 @@ val code = conn.responseCode
 
     private fun getDownloadUrls(fileId: String): List<String> {
         val resp = megaApiPost("https://g.api.mega.co.nz/cs?", """[{"a":"g","v":2,"g":1,"ssl":1,"p":"$fileId"}]""", 2) ?: return emptyList()
-        // Log full response structure for debugging
+
         val responseKeys = mutableListOf<String>()
         val iter = resp.keys()
         while (iter.hasNext()) responseKeys.add(iter.next())
@@ -1241,7 +1222,6 @@ val code = conn.responseCode
             }
         }
 
-        // Log each URL's hostname for shard identification
         urls.forEachIndexed { i, url ->
             val hostname = url.removePrefix("https://").takeWhile { it != '/' }
             Log.d(TAG, "CDN #$i: $hostname")
@@ -1250,10 +1230,6 @@ val code = conn.responseCode
         return urls
     }
 
-    /**
-     * Set IV block counter at position iv[8..15] for AES-CTR decryption.
-     * Handles block-alignment: byte position / 16 = block number.
-     */
     private fun setIvBlockCounter(iv: ByteArray, bytePosition: Long) {
         val blockNum = bytePosition / 16
         iv[8] = ((blockNum shr 56) and 0xFF).toByte()
@@ -1266,11 +1242,6 @@ val code = conn.responseCode
         iv[15] = (blockNum and 0xFF).toByte()
     }
 
-    /**
-     * Try to decrypt `sample` assuming it's encrypted at file position `fileOffset`.
-     * Returns decrypted bytes or null if decrypt fails.
-     * Handles block-alignment: if fileOffset is not 16-byte aligned, advances CTR counter past the partial block.
-     */
     private fun tryDecryptAtOffset(aesKey: ByteArray, baseIv: ByteArray, fileOffset: Long, sample: ByteArray): ByteArray? {
         return try {
             val cipher = Cipher.getInstance("AES/CTR/NoPadding")
@@ -1280,7 +1251,7 @@ val code = conn.responseCode
 
             val partialBlockBytes = (fileOffset % 16).toInt()
             if (partialBlockBytes > 0) {
-                // Advance CTR counter past the partial block by decrypting dummy bytes
+
                 cipher.update(ByteArray(partialBlockBytes))
             }
             cipher.doFinal(sample)
@@ -1354,29 +1325,18 @@ val code = conn.responseCode
         }
     }
 
-    /**
-     * For msd:1 files with multiple CDN URLs, probe each URL to find which byte range (shard) it serves.
-     * v60 strategy:
-     * 1. Quick no-range test to detect mirrors vs shards
-     * 2. For each URL: download only 1MB from start (fast) + 1MB from end (for moov detection)
-     * 3. Decrypt at candidate offsets to find valid MP4 signature (ftyp/moov)
-     * 4. Identified URLs: matched by MP4 box signature
-     * 5. Unidentified URLs: assigned to remaining offsets by process of elimination
-     *
-     * Returns LinkedHashMap<url, shardOffset> sorted by offset.
-     */
     private fun probeShardOffsets(cdnUrls: List<String>, aesKey: ByteArray, baseIv: ByteArray, fileSize: Long): LinkedHashMap<String, Long> {
         val result = linkedMapOf<String, Long>()
         if (cdnUrls.size <= 1) return result
 
         val numUrls = cdnUrls.size
-        val SHARD_SIZE = 66L * 1024 * 1024  // fallback si no se puede medir la ventana
+        val SHARD_SIZE = 66L * 1024 * 1024
         val PROBE_START_SIZE = 512L
         val PROBE_END_SIZE = 512L
-                Log.d(TAG, "Probing $numUrls CDN URLs (fileSize=${fileSize / 1024 / 1024}MB, probe=512B x2 per URL)")
+        Log.d(TAG, "Probing $numUrls CDN URLs (fileSize=${fileSize / 1024 / 1024}MB, probe=512B x2 per URL)")
 
         var measuredWindowSize = 0L
-        // Quick test: no-range to detect mirrors vs shards
+
         try {
             val testUrl = cdnUrls.first()
             val conn = (URL(testUrl).openConnection() as HttpURLConnection).apply {
@@ -1408,7 +1368,6 @@ val code = conn.responseCode
             Log.d(TAG, "No-range test failed: ${e.message}")
         }
 
-        // Candidate shard offsets
         val shardSize = if (measuredWindowSize > 0 && measuredWindowSize < fileSize) measuredWindowSize else SHARD_SIZE
         val candidateOffsets = mutableListOf<Long>()
         var off = 0L
@@ -1418,7 +1377,6 @@ val code = conn.responseCode
         }
         Log.d(TAG, "Candidate offsets: ${candidateOffsets.map { "${it / 1024 / 1024}MB" }} (shard=${shardSize / 1024 / 1024}MB)")
 
-        // Phase 1: Download 1MB from start of each URL — fast (6×1MB = 6MB total)
         data class ProbeResult(val url: String, val foundOffset: Long, val boxName: String)
         val identified = mutableListOf<ProbeResult>()
         val unidentified = mutableListOf<String>()
@@ -1450,7 +1408,6 @@ val code = conn.responseCode
                     continue
                 }
 
-                // Try all candidate offsets with first 512 bytes of downloaded data
                 var foundOffset = -1L
                 var boxName = ""
                 for (candidate in candidateOffsets) {
@@ -1467,7 +1424,7 @@ val code = conn.responseCode
                     identified.add(ProbeResult(url, foundOffset, boxName))
                     Log.d(TAG, "Shard #$index: MATCH at ${foundOffset / 1024 / 1024}MB (box=$boxName)")
                 } else {
-                    // No match at start — try end of shard (moov is at end of file)
+
                     val endProbeUrl = "$url/${SHARD_SIZE - PROBE_END_SIZE}-${SHARD_SIZE - 1}"
                     val endConn = (URL(endProbeUrl).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 15000; readTimeout = 30000
@@ -1505,13 +1462,10 @@ val code = conn.responseCode
             }
         }
 
-        // Phase 2: Add identified URLs to result
         for (r in identified) {
             result[r.url] = r.foundOffset
         }
 
-        // Phase 3: Boundary probe — for unidentified URLs, request 1 byte at each shard boundary
-        // to verify which shard they actually serve (elimination alone is unreliable)
         val usedOffsets = identified.map { it.foundOffset }.toSet()
         val remainingOffsets = candidateOffsets.filter { it !in usedOffsets }
 
@@ -1526,7 +1480,7 @@ val code = conn.responseCode
                 var assigned = false
                 for (offset in remainingOffsets) {
                     if (offset in boundaryAssigned.map { it.second }) continue
-                    // Request 1 byte at the start of this shard boundary
+
                     val probeUrl = "$url/$offset-$offset"
                     try {
                         val probeConn = (URL(probeUrl).openConnection() as HttpURLConnection).apply {
@@ -1554,7 +1508,6 @@ val code = conn.responseCode
                 if (!assigned) stillUnidentified.add(url)
             }
 
-            // Phase 4: Assign any still-unidentified URLs by elimination (remaining offsets not yet claimed)
             val claimedByBoundary = boundaryAssigned.map { it.second }.toSet()
             val finalRemaining = remainingOffsets.filter { it !in claimedByBoundary }
             for ((i, url) in stillUnidentified.withIndex()) {
@@ -1564,7 +1517,7 @@ val code = conn.responseCode
                 }
             }
         } else {
-            // No unidentified URLs — pure elimination for remaining offsets
+
             for ((i, url) in unidentified.withIndex()) {
                 if (i < remainingOffsets.size) {
                     result[url] = remainingOffsets[i]
@@ -1573,7 +1526,6 @@ val code = conn.responseCode
             }
         }
 
-        // Sort by offset
         val sorted = linkedMapOf<String, Long>()
         result.entries.sortedBy { it.value }.forEach { sorted[it.key] = it.value }
 
@@ -1642,9 +1594,7 @@ val code = conn.responseCode
         val stream = state.stream
         try {
             if (startByteIn >= stream.fileSize) {
-                // ExoPlayer has stale Content-Length from previous episode
-                // Close socket immediately — ExoPlayer gets connection reset (no data wasted)
-                // NOT 416 (ExoPlayer error 2004) and NOT serve from byte 0 (causes storm)
+
                 Log.d(TAG, "Stale range $startByteIn >= fileSize ${stream.fileSize}, closing (no response)")
                 try { socket.close() } catch (_: Exception) {}
                 return
@@ -1684,10 +1634,7 @@ val code = conn.responseCode
 
                     val ci = stream.chunkIndexForByte(pos)
                     if (!stream.availableChunks.contains(ci) && !stream.downloadComplete.get()) {
-                        // Wait briefly for background downloader, then fetch on-demand
-                        // from the CDN (path-suffix ranges) if it hasn't caught up
-                        // (seek-ahead / stalled shard). UFA URL is an attribute URL that
-                        // returns HTTP 400 — never used as a content mirror.
+
                         if (!stream.waitForChunk(ci, 5000L)) {
                             val deadline = System.currentTimeMillis() + MAX_WAIT_MS
                             var nextOnDemandAttempt = System.currentTimeMillis()
@@ -1860,7 +1807,7 @@ val code = conn.responseCode
             result.stream.failed = true
             try { result.serverSocket?.close() } catch (_: Exception) {}
             if (result.stream.fromCache) {
-                // file already in cache, keep it
+
             } else if (result.stream.downloadComplete.get() && result.stream.tempFile.length() >= result.stream.fileSize) {
                 cachedFiles[fileId] = result.stream.tempFile
             } else {

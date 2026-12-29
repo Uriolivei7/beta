@@ -210,7 +210,7 @@ class ByseHttpExtractor {
 
     private fun urlSafeBase64(bytes: ByteArray): String =
         Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-    
+
     private val STABLE_HASH = "aS9kZjN4cTcyMDFhYmNkZWY0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5MDEyMzQ1Njc4OQ"
 
     private fun buildFingerprint() = ByteClientFingerprint(
