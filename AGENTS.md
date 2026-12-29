@@ -7168,3 +7168,23 @@ Versiones **52** en `NetflixmirrorProvider/build.gradle.kts` + `plugins.json`; `
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :LacartoonsProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v31 y abrir Liga de la Justicia T1E1. Esperado en `adb logcat -s EmbedOrigin:V LACartoonsProvider:V`: `WebView capturo master host=o4.so279tk.cc` o `master code=0axaa004zbvs host=...`, `extractor result host=embedorigin.cc matched=true emitted=1`.
+
+### LacartoonsProvider v32 — 429 en Google Drive: quitar Referer y destruir el WebView (28 Dic 2026)
+
+**Log del dispositivo (v31)**: `WebView capturo master host=o4.so279tk.cc` → `ExtractorLink(name=EmbedOrigin, url=https://o4.so279tk.cc/file/.../master.m3u8, referer=https://embedorigin.cc/)` → `Using CronetDataSource` → `playerError ... InvalidResponseCodeException: Response code: 429` en `HlsMediaChunk.prepareExtraction`. Además apareció una segunda captura `WebView capturo master host=prd.jwpltx.com` **después** de haber emitido.
+
+**Causa raíz verificada en vivo**: el master `o4.so279tk.cc/.../master.m3u8` (200) y `video/video.m3u8` (200, `#EXT-X-BYTERANGE`) apuntan sus segmentos a **`lh3.googleusercontent.com/d/<id>=d`** (Google Drive). Matriz medida:
+| Petición a Google Drive | Resultado |
+|---|---|
+| sin `Referer` | **200** `application/octet-stream` (PNG init) / **206** con `Range` (TS sync `0x47`) |
+| con `Referer: https://embedorigin.cc/` | **429** `text/html` (1557 B) |
+
+Nuestro link llevaba `Referer: https://embedorigin.cc/` en `headers`, y además el WebView **no se destruía** al capturar el master (`finish()` solo ponía `done=true`), por lo que seguía bajando segmentos en paralelo con ExoPlayer, agravando el rate-limit.
+
+**Fix v32**:
+1. `EmbedOriginExtractor.kt`: el `ExtractorLink` sale con `source = "LACartoons"`, `referer = ""` y solo `headers = {"User-Agent": Chrome/146}`; `finish()` ahora llama `stopLoading()` + `destroy()` + `removeCallbacksAndMessages(null)` y el filtro de captura excluye pings (`jwpltx.com`, `google-analytics`, `yandex`).
+2. `LacartoonsProvider.getVideoInterceptor()` (se activa porque `source == "LACartoons"`): elimina `Referer` en `googleusercontent.com`/`google.com`, fija UA Chrome y reintenta 429/503 hasta 2 veces con backoff 1 s / 2 s.
+3. Versiones **32** en `LacartoonsProvider/build.gradle.kts` + `plugins.json`; `fileSize` 15000 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :LacartoonsProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v32 y reproducir Liga de la Justicia T1E1 → el player debe usar `OkHttpDataSource` (interceptor activo), sin `Referer` en los segmentos de Google Drive y sin 429.

@@ -6,6 +6,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
+import okhttp3.Interceptor
+import okhttp3.Response
 import com.lagradost.cloudstream3.utils.ExtractorApi
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
@@ -53,9 +55,9 @@ class EmbedOrigin : ExtractorApi() {
             return
         }
         Log.d(tag, "master code=$code host=${try { java.net.URL(master).host } catch (_: Exception) { "?" }}")
-        callback(newExtractorLink(name, name, master, ExtractorLinkType.M3U8) {
-            this.referer = "$mainUrl/"
-            this.headers = mapOf("User-Agent" to ua, "Referer" to "$mainUrl/")
+        callback(newExtractorLink("LACartoons", name, master, ExtractorLinkType.M3U8) {
+            this.referer = ""
+            this.headers = mapOf("User-Agent" to ua)
             this.quality = Qualities.Unknown.value
         })
     }
@@ -96,12 +98,14 @@ class EmbedOrigin : ExtractorApi() {
                 suspendCancellableCoroutine<String?> { cont ->
                     var wv: WebView? = null
                     var done = false
+                    val handler = android.os.Handler(android.os.Looper.getMainLooper())
                     fun finish(value: String?) {
                         if (done) return
                         done = true
+                        handler.removeCallbacksAndMessages(null)
+                        try { wv?.stopLoading(); wv?.destroy() } catch (_: Throwable) {}
                         try { cont.resume(value) } catch (_: Throwable) {}
                     }
-                    val handler = android.os.Handler(android.os.Looper.getMainLooper())
                     val poll = object : Runnable {
                         override fun run() {
                             if (done) return
@@ -123,7 +127,11 @@ class EmbedOrigin : ExtractorApi() {
                                     request: android.webkit.WebResourceRequest?
                                 ): android.webkit.WebResourceResponse? {
                                     val u = request?.url?.toString().orEmpty()
-                                    if (u.contains("master.m3u8")) {
+                                    if (u.contains("master.m3u8") &&
+                                        !u.contains("jwpltx.com") &&
+                                        !u.contains("google-analytics") &&
+                                        !u.contains("yandex")
+                                    ) {
                                         val host = runCatching { java.net.URL(u).host }.getOrElse { "?" }
                                         android.util.Log.d("EmbedOrigin", "WebView capturo master host=$host")
                                         finish(u)
