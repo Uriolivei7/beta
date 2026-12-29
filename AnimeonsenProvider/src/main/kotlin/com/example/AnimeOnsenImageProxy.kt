@@ -38,7 +38,7 @@ object AnimeOnsenImageProxy {
             if (server != null) return
             try {
                 val loopback = InetAddress.getByName("127.0.0.1")
-                
+
                 if (isFixedPortAlive(loopback)) {
                     port = FIXED_PORT
                     Log.d(TAG, "ImageProxy reutiliza puerto fijo $FIXED_PORT")

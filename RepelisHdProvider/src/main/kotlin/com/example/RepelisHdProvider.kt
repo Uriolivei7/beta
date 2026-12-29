@@ -1,0 +1,356 @@
+package com.example
+
+import android.util.Log
+import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.app
+import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
+import com.lagradost.cloudstream3.utils.loadExtractor
+import com.lagradost.cloudstream3.utils.newExtractorLink
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+
+class RepelisHdProvider : MainAPI() {
+    override var mainUrl = "https://repelis-hd.online"
+    override var name = "RePelisHD"
+    override var lang = "es"
+    override val hasMainPage = true
+    override val hasDownloadSupport = false
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+
+    private val tag = "RepelisHD"
+    private val apiOrigin = "https://playlatinsrc.co"
+    private val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
+    private val siteHeaders = mapOf("User-Agent" to ua, "Accept-Language" to "es-ES,es;q=0.9")
+
+    override val mainPage = mainPageOf(
+        "/" to "Inicio",
+        "/explorar?t=movie&sort=popular" to "Películas populares",
+        "/explorar?t=tv&sort=popular" to "Series populares"
+    )
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val url = if (page == 1) "$mainUrl${request.data}" else "$mainUrl${request.data}&page=$page"
+        val doc = getDoc(url) ?: return newHomePageResponse(emptyList(), false)
+        val seen = HashSet<String>()
+        val all = mutableListOf<SearchResponse>()
+
+        doc.select("article.rp-hero-slide").forEach { hero ->
+            val href = hero.selectFirst("a.rp-hero-btn[href]")?.attr("abs:href") ?: return@forEach
+            val title = hero.selectFirst("h2.rp-hero-h2")?.text()?.trim() ?: return@forEach
+            if (!seen.add(href)) return@forEach
+            val poster = hero.selectFirst("img[src]")?.attr("abs:src")
+            all.add(newMovieSearchResponse(title, href, TvType.Movie) { this.posterUrl = poster })
+        }
+        doc.select("a.cv[href]").forEach { a ->
+            val sr = toCard(a) ?: return@forEach
+            if (seen.add(sr.url)) all.add(sr)
+        }
+        Log.d(tag, "getMainPage ${request.name} items=${all.size}")
+        return newHomePageResponse(listOf(HomePageList(request.name, all)), hasNext = all.size >= 20)
+    }
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val doc = getDoc("$mainUrl/buscar?q=$encoded") ?: return emptyList()
+        val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
+        val items = doc.select("a.cv[href]").mapNotNull { toCard(it) }
+            .filter { s -> tokens.isEmpty() || tokens.all { t -> fold(s.name).contains(fold(t)) } }
+        Log.d(tag, "search '$query' -> ${items.size}")
+        return items
+    }
+
+    override suspend fun load(url: String): LoadResponse? {
+        val doc = getDoc(url) ?: return null
+        val isMovie = url.contains("/ver-pelicula/")
+        val rawTitle = doc.selectFirst("div.chh-dati h1")?.text()?.trim()
+            ?: doc.selectFirst("meta[property=og:title]")?.attr("content")
+                ?.substringBefore(" | RePelisHD")?.removePrefix("Ver ")
+            ?: return null
+        val title = rawTitle.replace(Regex("""\s*online\s+HD\s*$""", RegexOption.IGNORE_CASE), "").trim()
+        val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.takeIf { it.startsWith("http") }
+        val ld = jsonLd(doc)
+        val plot = ld?.optString("description", "").orEmpty()
+            .ifBlank { doc.selectFirst("meta[property=og:description]")?.attr("content")?.substringAfter("gratis en español latino y castellano, sin registro. ") }
+            ?.trim()
+        val badges = doc.select("ul.chh-badge li").map { it.text().trim() }
+        val year = badges.firstOrNull { it.matches(Regex("""\d{4}""")) }?.toIntOrNull()
+        val score = badges.firstOrNull { it.contains("/10") }
+            ?.substringBefore("/10")?.replace(Regex("""[^\d,.]"""), "")?.replace(',', '.')?.toFloatOrNull()
+            ?.let { Score.from10(it) }
+        val tt = ld?.optString("embedUrl", "").orEmpty()
+            .ifBlank { doc.selectFirst("div.player iframe[src]")?.attr("abs:src") }
+            ?.let { Regex("""/(?:movie|serial)/(tt\d+)""").find(it)?.groupValues?.get(1) }
+        if (tt.isNullOrBlank()) {
+            Log.w(tag, "load sin tt en $url")
+            return null
+        }
+
+        if (isMovie) {
+            return newMovieLoadResponse(title, url, TvType.Movie, """{"tt":"$tt","type":"movie"}""") {
+                this.posterUrl = poster
+                this.plot = plot
+                this.year = year
+                this.score = score
+            }
+        }
+
+        val episodes = doc.select("ol.ce-lista li a[href*=/temporada-]").mapNotNull { a ->
+            val href = a.attr("href")
+            val m = Regex("""/temporada-(\d+)/episodio-(\d+)""").find(href) ?: return@mapNotNull null
+            val s = m.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+            val e = m.groupValues[2].toIntOrNull() ?: return@mapNotNull null
+            val epTitle = a.selectFirst(".ce-txt b")?.text()?.trim()
+                ?.replace(Regex("""^\d+x\d+\s*[·•-]\s*"""), "") ?: "Episodio $e"
+            val epPoster = a.selectFirst(".ce-foto img")?.attr("abs:src")
+            newEpisode("""{"tt":"$tt","s":$s,"e":$e}""") {
+                this.name = epTitle.ifBlank { "Episodio $e" }
+                this.season = s
+                this.episode = e
+                this.posterUrl = epPoster
+            }
+        }.sortedWith(compareBy<Episode> { it.season ?: 0 }.thenBy { it.episode ?: 0 })
+        Log.d(tag, "load SERIE '$title' tt=$tt episodios=${episodes.size}")
+        return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+            this.posterUrl = poster
+            this.plot = plot
+            this.year = year
+            this.score = score
+        }
+    }
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val info = runCatching { JSONObject(data) }.getOrNull() ?: return false
+        val tt = info.optString("tt").ifBlank { return false }
+        val isMovie = info.optString("type") == "movie" || !info.has("s")
+        val season = info.optInt("s", 1)
+        val episode = info.optInt("e", 1)
+        var emitted = 0
+        val countingCallback: (ExtractorLink) -> Unit = { link ->
+            if (link.url.isNotBlank()) {
+                emitted++
+                callback(link)
+            }
+        }
+
+        try {
+            val pagePath = if (isMovie) "movie/$tt" else "serial/$tt"
+            val playerPage = app.get("$apiOrigin/$pagePath", headers = siteHeaders, timeout = 20L).text
+            val token = Regex("""token:\s*"([^"]+)""").find(playerPage)?.groupValues?.get(1)
+            if (token.isNullOrBlank()) {
+                Log.w(tag, "loadLinks sin token tt=$tt len=${playerPage.length}")
+                return false
+            }
+            val body = """{"type":"${if (isMovie) "movie" else "tv"}","id":"$tt","token":"$token"}"""
+                .toRequestBody("application/json".toMediaType())
+            val resp = app.post(
+                "$apiOrigin/api/embed-links",
+                requestBody = body,
+                headers = siteHeaders + ("Content-Type" to "application/json"),
+                timeout = 25L
+            ).text
+            val root = runCatching { JSONObject(resp) }.getOrNull() ?: return false
+            if (!root.optBoolean("ok")) {
+                Log.w(tag, "loadLinks API ok=false tt=$tt")
+                return false
+            }
+            val sources = if (isMovie) {
+                root.optJSONArray("sources")
+            } else {
+                val seasons = root.optJSONObject("tv")?.optJSONArray("seasons")
+                val se = seasons?.let { findSeason(it, season) }
+                val ep = se?.optJSONArray("episodes")?.let { findEpisode(it, episode) }
+                ep?.optJSONArray("sources")
+            } ?: JSONArray()
+
+            val langOrder = listOf("latino", "castellano", "subtitulado")
+            val items = (0 until sources.length()).mapNotNull { sources.optJSONObject(it) }
+                .sortedBy { s -> langOrder.indexOf(s.optString("version").lowercase()).let { if (it < 0) 9 else it } }
+            Log.d(tag, "loadLinks tt=$tt s=$season e=$episode sources=${items.size}")
+
+            for (src in items) {
+                val url = src.optString("url").ifBlank { continue }
+                val name = src.optString("name", "Source")
+                val version = src.optString("version", "").ifBlank { "latino" }.uppercase()
+                val label = "$name [$version]"
+                when {
+                    url.contains("dr0pstream.com") || url.contains("superplayer.ws") ->
+                        emitPacked(url, label, countingCallback)
+                    url.contains("doodstream.com") ->
+                        emitDood(url, label, countingCallback, subtitleCallback)
+                    else -> loadExtractor(url, "$apiOrigin/", subtitleCallback, countingCallback)
+                }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(tag, "loadLinks fallo tt=$tt: ${e::class.simpleName}: ${e.message}")
+        }
+        Log.d(tag, "loadLinks FIN tt=$tt emitidos=$emitted")
+        return emitted > 0
+    }
+
+    private fun findSeason(arr: JSONArray, num: Int): JSONObject? {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optInt("season_number") == num) return o
+        }
+        return null
+    }
+
+    private fun findEpisode(arr: JSONArray, num: Int): JSONObject? {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optInt("episode_number") == num) return o
+        }
+        return null
+    }
+
+    private suspend fun emitPacked(
+        embedUrl: String,
+        label: String,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val host = runCatching { java.net.URL(embedUrl).host }.getOrNull() ?: return
+        val origin = "https://$host/"
+        val embedHeaders = mapOf("User-Agent" to ua, "Referer" to "$apiOrigin/")
+        try {
+            val html = app.get(embedUrl, headers = embedHeaders, timeout = 15L).text
+            val m = Regex("""\}\('(.*?)',(\d+),(\d+),'(.*?)'\.split\('\|'\)""", RegexOption.DOT_MATCHES_ALL)
+                .find(html) ?: return
+            val unpacked = unpackDeanEdwards(m.groupValues[1], m.groupValues[2].toIntOrNull() ?: 36,
+                m.groupValues[3].toIntOrNull() ?: 0, m.groupValues[4]) ?: return
+            val urls = Regex("""https?://[^"'\s\\]+\.(?:m3u8|mp4)[^"'\s\\]*""")
+                .findAll(unpacked).map { it.value }.distinct().toList()
+            for (u in urls) {
+                callback(newExtractorLink(name, label, u,
+                    if (u.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO) {
+                    this.referer = origin
+                    this.headers = mapOf("User-Agent" to ua, "Referer" to origin)
+                    this.quality = Qualities.Unknown.value
+                })
+            }
+            Log.d(tag, "emitPacked $label host=$host urls=${urls.size}")
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(tag, "emitPacked $label fallo: ${e.message}")
+        }
+    }
+
+    private suspend fun emitDood(
+        embedUrl: String,
+        label: String,
+        callback: (ExtractorLink) -> Unit,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ) {
+        val origin = "https://${runCatching { java.net.URL(embedUrl).host }.getOrNull() ?: "doodstream.com"}/"
+        try {
+            val html = app.get(embedUrl, headers = mapOf("User-Agent" to ua), timeout = 15L).text
+            val pass = Regex("""\$\.get\('(/pass_md5/[^']+)'""").find(html)?.groupValues?.get(1)
+            val token = Regex("""&token=([a-zA-Z0-9]+)&expiry=""").find(html)?.groupValues?.get(1)
+            if (pass.isNullOrBlank() || token.isNullOrBlank()) {
+                loadExtractor(embedUrl, "$apiOrigin/", subtitleCallback, callback)
+                return
+            }
+            val part = app.get("$origin$pass".replaceFirst("https://https://", "https://"),
+                headers = mapOf("User-Agent" to ua, "Referer" to embedUrl, "X-Requested-With" to "XMLHttpRequest"),
+                timeout = 15L).text.trim()
+            if (part.isBlank() || part == "RELOAD" || !part.startsWith("http")) {
+                loadExtractor(embedUrl, "$apiOrigin/", subtitleCallback, callback)
+                return
+            }
+            val rand = (1..10).map { "abcdefghijklmnopqrstuvwxyz0123456789"[(0..35).random()] }.joinToString("")
+            val mp4 = "$part$rand?token=$token&expiry=${System.currentTimeMillis()}"
+            callback(newExtractorLink(name, label, mp4, ExtractorLinkType.VIDEO) {
+                this.referer = embedUrl
+                this.headers = mapOf("User-Agent" to ua, "Referer" to embedUrl)
+                this.quality = Qualities.Unknown.value
+            })
+            Log.d(tag, "emitDood $label OK")
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(tag, "emitDood $label fallo: ${e.message}")
+            loadExtractor(embedUrl, "$apiOrigin/", subtitleCallback, callback)
+        }
+    }
+
+    private fun unpackDeanEdwards(packed: String, base: Int, count: Int, dictRaw: String): String? {
+        return try {
+            val alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+            val k = dictRaw.split("|").toTypedArray()
+            val result = StringBuilder(packed)
+            for (idx in count - 1 downTo 0) {
+                var n = idx
+                var key = ""
+                while (true) {
+                    key = alphabet[n % base] + key
+                    n /= base
+                    if (n == 0) break
+                }
+                val value = k.getOrElse(idx) { "" }
+                if (key.isNotEmpty() && value.isNotEmpty()) {
+                    val replaced = Regex("""\b${Regex.escape(key)}\b""")
+                        .replace(result, Regex.escapeReplacement(value))
+                    result.clear()
+                    result.append(replaced)
+                }
+            }
+            result.toString().replace("\\'", "'")
+        } catch (_: Exception) { null }
+    }
+
+    private fun jsonLd(doc: Document): JSONObject? {
+        for (s in doc.select("script[type=application/ld+json]")) {
+            val raw = s.html().trim()
+            val objs = mutableListOf<JSONObject>()
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { objs.add(it) }
+            }
+            if (objs.isEmpty()) runCatching { objs.add(JSONObject(raw)) }
+            for (o in objs) {
+                if (o.optString("@type") in listOf("Movie", "TVSeries")) return o
+            }
+        }
+        return null
+    }
+
+    private fun toCard(a: Element): SearchResponse? {
+        val href = a.attr("abs:href")
+        if (!href.startsWith("$mainUrl/ver-")) return null
+        val title = a.attr("title").ifBlank { a.selectFirst(".cv-t")?.text()?.trim() }.orEmpty()
+        if (title.isBlank()) return null
+        val poster = a.selectFirst("img[src]")?.attr("abs:src")
+        val type = if (href.contains("/ver-serie/")) TvType.TvSeries else TvType.Movie
+        return if (type == TvType.TvSeries) {
+            newTvSeriesSearchResponse(title, href, TvType.TvSeries) { this.posterUrl = poster }
+        } else {
+            newMovieSearchResponse(title, href, TvType.Movie) { this.posterUrl = poster }
+        }
+    }
+
+    private fun fold(s: String): String = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
+        .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
+
+    private suspend fun getDoc(url: String): Document? {
+        return try {
+            Jsoup.parse(app.get(url, headers = siteHeaders, timeout = 25L).text, url)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(tag, "GET fallo $url -> ${e.message}")
+            null
+        }
+    }
+}

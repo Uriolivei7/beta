@@ -7248,3 +7248,19 @@ Logs `lj_v34.txt` / `lj_v34_crash.txt` (UTF-16, redirect de PowerShell 5.1):
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v31 y verificar `ImageProxy escuchando en 17866` (o `reutiliza puerto fijo 17866`). Nota: los favoritos creados con v18-v21 guardan un puerto aleatorio antiguo y **no se reparan solos**; los creados/re-agregados con v22+ usan 17866 y con v31 no deberían volver a perderse.
+
+## RepelisHdProvider — Plugin nuevo desde `repelis-hd.online` (29 Dic 2026 v1)
+
+**Factibilidad verificada en vivo**:
+- `https://repelis-hd.online/` → **200, 520 KB, sin CF** en home/búsqueda/detalle. Next.js SSR: tarjetas `a.cv[href]` (`title`, `img[src]` w342, `.cv-t`, `.cv-m`, `data-voto`), hero `article.rp-hero-slide`, búsqueda `/buscar?q=`, catálogo `/catalog/{letra}`, `/explorar?...`; posters `img.repelis-hd.online/t/p/w...`.
+- Ficha película `/ver-pelicula/{id}-{slug}` y serie `/ver-serie/{id}-{slug}` → JSON-LD `Movie`/`TVSeries` con `description`, `embedUrl: https://playlatinsrc.co/{movie|serial}/{ttId}`; lista completa de temporadas/episodios y posters en `ol.ce-lista li a[href*=/temporada-]`.
+- **Las páginas de episodio (`/temporada-N/episodio-M`) sí dan 403 challenge**, pero **no se usan**: `GET https://playlatinsrc.co/{movie|serial}/{ttId}` (200, sin CF) incrusta `token: "<b64>.<hmac>"`, y `POST https://playlatinsrc.co/api/embed-links` con JSON `{"type":"movie"|"tv","id":"tt...","token":"..."}` devuelve todas las fuentes en un solo response (películas: 12 = 4 servidores × latino/castellano/subtitulado; series: `tv.seasons[].episodes[].sources`, ej. La Emperatriz 54 fuentes).
+- Servidores: `dr0pstream.com/e/...` → packer Dean Edwards → `r1.dropcdn.io/.../master.m3u8`; `superplayer.ws/e/...` → packer → `srv3.supercdn.ws/.../master.m3u8`; `mxdrop.to` (extractor nativo `MxDropTo`); `doodstream.com` (`pass_md5`). Los masters `dropcdn.io`/`supercdn.ws` exigen **`Referer` del host del embed** (`https://dr0pstream.com/`, `https://superplayer.ws/`), no de `playlatinsrc.co` (403 sin él, 200 con él).
+
+**Implementación (v1, sin compilar por regla del repo)**:
+- `RepelisHdProvider/build.gradle.kts`, `AndroidManifest.xml`, `RepelisHdPlugin.kt`, `RepelisHdProvider.kt`; `plugins.json` entrada `RePelisHD`/`RepelisHdProvider` v1 (`fileSize: 0`, 82 entradas, icono Google favicon porque `/brand/*` da 403 a HTTP plano).
+- `getMainPage`/`search`: SSR + JSON-LD; `load()`: JSON `{"tt","type"}` para películas y `{"tt","s","e"}` para episodios (`fixUrl` deja intactos los data que empiezan por `{`), sin visitar páginas de episodio.
+- `loadLinks()`: token + `/api/embed-links`, ordena latino → castellano → subtitulado, `emitPacked()` (unpack Dean Edwards alto→bajo + emisión con `referer` del host del embed), `emitDood()` (`pass_md5` + `makePlay`), `loadExtractor` para `mxdrop.to`; cuenta links reales y devuelve `emitted > 0`. JSON con `org.json` + `RequestBody` (nunca `data = String`), timeouts en segundos.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RepelisHdProvider:make --console=plain -q`.
+**Pendiente**: compilar/subir cs3, actualizar `fileSize`, instalar y probar una película (Superman 2025) y una serie con fuentes (La Emperatriz). Logs: `adb logcat -s RepelisHD:V` → `loadLinks tt=... sources=...`, `emitPacked ... urls=...`, `loadLinks FIN ... emitidos=N`.
