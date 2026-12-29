@@ -7203,3 +7203,22 @@ Nuestro link llevaba `Referer: https://embedorigin.cc/` en `headers`, y además 
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :LacartoonsProvider:make --console=plain -q`.
 **Pendiente**: instalar v33 y probar Liga de la Justicia 3 veces seguidas sin cierre. Si vuelve a cerrarse, capturar `adb logcat -b crash -d` + `adb shell dmesg | grep -i lowmemorykiller` + las líneas sin filtrar del intervalo, para distinguir `FATAL EXCEPTION`/crash nativo de ANR/LMK (recordatorio: en sesiones anteriores los cierres repetidos en el celular resultaron ser presión de memoria y no del plugin).
+
+### LacartoonsProvider v34 — ANR confirmado: diferir destroy del WebView (29 Dic 2026)
+
+**Log `logcat -b crash` del dispositivo (v33)**: no hay `FATAL EXCEPTION` ni LMK; `/proc/pressure/memory` en 0. Es un **ANR**:
+```
+ActivityManager E ANR in com.lagradost.cloudstream3.prerelease (...MainActivity)
+  Reason: Input dispatching timed out ... Waited 5001ms for MotionEvent
+  CPU usage app: 3.4% (2.3% user + 1.1% kernel)
+```
+El main thread quedó bloqueado >5 s. En v33, `finish()` ejecutaba `wv.stopLoading()` + `wv.destroy()` **en el main thread justo al capturar el master**; en WSA `WebView.destroy()` mientras JWPlayer/hls.js está activo puede trabar el hilo principal y provocar el ANR.
+
+**Fix v34 (`EmbedOriginExtractor.kt`)**:
+1. `finish()` ya **no** llama `stopLoading()` ni `destroy()`; solo `handler.post { cont.resume(value) }`.
+2. La destrucción se programa **2 s después** en `finally` de `tryWebView`, fuera de `shouldInterceptRequest` y de la corrutina, con `runCatching`.
+3. Logs de tiempo `WebView init start`, `WebView init done elapsed=...ms`, `WebView finish ... elapsed=...ms` para medir si la creación del WebView en WSA es la que bloquea.
+4. Versiones **34** en `LacartoonsProvider/build.gradle.kts` + `plugins.json`; `fileSize` 15000 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :LacartoonsProvider:make --console=plain -q`.
+**Pendiente**: instalar v34 y reproducir Liga de la Justicia. Si el ANR persiste con `WebView init done` tardando >5 s, entonces el WebView no es viable en este WSA y habrá que retirar `tryWebView` (dejando solo la vía HTTP y el veredicto de limitación del entorno), igual que se hizo con AnimeNINJA.

@@ -93,8 +93,10 @@ class EmbedOrigin : ExtractorApi() {
     private suspend fun tryWebView(code: String, referer: String?): String? {
         val ctx = LacartoonsProvider.pluginContext ?: return null
         webViewMutex.lock()
+        var createdWv: WebView? = null
+        val start = System.currentTimeMillis()
         return try {
-            withContext(Dispatchers.Main) {
+            val result = withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine<String?> { cont ->
                     var wv: WebView? = null
                     var done = false
@@ -103,9 +105,9 @@ class EmbedOrigin : ExtractorApi() {
                         if (done) return
                         done = true
                         handler.removeCallbacksAndMessages(null)
+                        Log.d(tag, "WebView finish value=${!value.isNullOrBlank()} elapsed=${System.currentTimeMillis() - start}ms")
 
                         handler.post {
-                            try { wv?.stopLoading(); wv?.destroy() } catch (_: Throwable) {}
                             try { cont.resume(value) } catch (_: Throwable) {}
                         }
                     }
@@ -122,7 +124,9 @@ class EmbedOrigin : ExtractorApi() {
                         }
                     }
                     try {
+                        Log.d(tag, "WebView init start")
                         wv = WebView(ctx.applicationContext).apply {
+                            createdWv = this
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.userAgentString = ua
@@ -140,7 +144,7 @@ class EmbedOrigin : ExtractorApi() {
                                         val host = runCatching { java.net.URL(u).host }.getOrElse { "?" }
                                         android.util.Log.d("EmbedOrigin", "WebView capturo master host=$host")
                                         handler.post { finish(u) }
-                                        
+
                                         return android.webkit.WebResourceResponse(
                                             "application/vnd.apple.mpegurl", "UTF-8",
                                             java.io.ByteArrayInputStream(ByteArray(0))
@@ -157,6 +161,7 @@ class EmbedOrigin : ExtractorApi() {
                             }
                             loadUrl("$mainUrl/e/$code")
                         }
+                        Log.d(tag, "WebView init done elapsed=${System.currentTimeMillis() - start}ms")
                         poll.run()
                         handler.postDelayed({ finish(null) }, 25_000L)
                         cont.invokeOnCancellation { finish(null) }
@@ -166,7 +171,12 @@ class EmbedOrigin : ExtractorApi() {
                     }
                 }
             }
+            result
         } finally {
+            
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                runCatching { createdWv?.destroy() }
+            }, 2000L)
             webViewMutex.unlock()
         }
     }
