@@ -7188,3 +7188,18 @@ Nuestro link llevaba `Referer: https://embedorigin.cc/` en `headers`, y además 
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :LacartoonsProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v32 y reproducir Liga de la Justicia T1E1 → el player debe usar `OkHttpDataSource` (interceptor activo), sin `Referer` en los segmentos de Google Drive y sin 429.
+
+### LacartoonsProvider v33 — cierre de la app: destruir WebView en main thread (29 Dic 2026)
+
+**Reporte del usuario**: con v32, al intentar reproducir Liga de la Justicia la **app se cerró 3 veces seguidas**.
+
+**Causa probable (código v32)**: `finish()` se llamaba directamente dentro de `WebViewClient.shouldInterceptRequest`, que corre en un **hilo de red del WebView**, y ahí ejecutaba `wv.stopLoading()` + `wv.destroy()` y `cont.resume(value)`. Android exige manipular/destruir un WebView en el **main thread**; hacerlo desde su propio thread de red provoca `CalledOnWrongThreadException`/crash nativo y cierre del proceso. Además `shouldInterceptRequest` devolvía `null`, dejando que el WebView continuara descargando master y segmentos en paralelo con ExoPlayer (presión de memoria + 429).
+
+**Fix v33 (`EmbedOriginExtractor.kt`)**:
+1. `finish()` ahora hace `handler.post { stopLoading(); destroy(); cont.resume(value) }`: destrucción y reanudación **siempre en main thread**, protegidas con `runCatching`.
+2. En `shouldInterceptRequest`, `handler.post { finish(u) }` y devuelve `WebResourceResponse("application/vnd.apple.mpegurl", "UTF-8", ByteArrayInputStream(ByteArray(0)))` para cortar la descarga en el WebView en cuanto se captura el master.
+3. `poll` envuelve `evaluateJavascript` en `runCatching` y deja de reprogramarse si `done`.
+4. Versiones **33** en `LacartoonsProvider/build.gradle.kts` + `plugins.json`; `fileSize` 15000 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :LacartoonsProvider:make --console=plain -q`.
+**Pendiente**: instalar v33 y probar Liga de la Justicia 3 veces seguidas sin cierre. Si vuelve a cerrarse, capturar `adb logcat -b crash -d` + `adb shell dmesg | grep -i lowmemorykiller` + las líneas sin filtrar del intervalo, para distinguir `FATAL EXCEPTION`/crash nativo de ANR/LMK (recordatorio: en sesiones anteriores los cierres repetidos en el celular resultaron ser presión de memoria y no del plugin).

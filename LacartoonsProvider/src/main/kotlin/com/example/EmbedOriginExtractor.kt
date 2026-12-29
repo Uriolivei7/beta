@@ -103,17 +103,22 @@ class EmbedOrigin : ExtractorApi() {
                         if (done) return
                         done = true
                         handler.removeCallbacksAndMessages(null)
-                        try { wv?.stopLoading(); wv?.destroy() } catch (_: Throwable) {}
-                        try { cont.resume(value) } catch (_: Throwable) {}
+
+                        handler.post {
+                            try { wv?.stopLoading(); wv?.destroy() } catch (_: Throwable) {}
+                            try { cont.resume(value) } catch (_: Throwable) {}
+                        }
                     }
                     val poll = object : Runnable {
                         override fun run() {
                             if (done) return
-                            wv?.evaluateJavascript(
-                                """(function(){var e=document.getElementById('so-play');return e?e.textContent:'')})()""",
-                                null
-                            )
-                            handler.postDelayed(this, 700L)
+                            runCatching {
+                                wv?.evaluateJavascript(
+                                    """(function(){var e=document.getElementById('so-play');return e?e.textContent:''})()""",
+                                    null
+                                )
+                            }
+                            if (!done) handler.postDelayed(this, 700L)
                         }
                     }
                     try {
@@ -134,7 +139,12 @@ class EmbedOrigin : ExtractorApi() {
                                     ) {
                                         val host = runCatching { java.net.URL(u).host }.getOrElse { "?" }
                                         android.util.Log.d("EmbedOrigin", "WebView capturo master host=$host")
-                                        finish(u)
+                                        handler.post { finish(u) }
+                                        
+                                        return android.webkit.WebResourceResponse(
+                                            "application/vnd.apple.mpegurl", "UTF-8",
+                                            java.io.ByteArrayInputStream(ByteArray(0))
+                                        )
                                     }
                                     return null
                                 }
