@@ -7148,3 +7148,23 @@ Versiones **52** en `NetflixmirrorProvider/build.gradle.kts` + `plugins.json`; `
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :LacartoonsProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v30, abrir un episodio de Pokémon y pegar las líneas `LACartoonsProvider` + `Cubeembed` desde `loadLinks called` hasta `loadLinks returning`. Si sigue en 0, esas líneas dirán si falla `resolve api` (HTTP/challenge desde la IP móvil), `x-tracking` (tracking bloqueado) o si ya emite y el fallo pasa al CDN (entonces probar `(Alt 1)`).
+
+✅ **Verificado v30 en dispositivo**: Pokémon emite 2 links (`Cubeembed` y `Cubeembed (Alt 1)`) en ~1.2-2.8 s con `CronetDataSource`, `resolve api http=200`, `x-tracking` OK. El caso pendiente real era otro título (Liga de la Justicia), resuelto en v31.
+
+## LacartoonsProvider — Liga de la Justicia: extractor `embedorigin.cc` vía WebView (28 Dic 2026 v31)
+
+**Reporte del usuario**: Pokémon ya reproduce; el que falta es **Liga de la Justicia**.
+
+**Arquitectura verificada en vivo**:
+- `https://www.lacartoons.com/serie/46` = **Liga de La Justicia** (2001, 26 episodios `/serie/capitulo/8379?t=1` …). Sus episodios **no** usan Cubeembed: el iframe es `https://embedorigin.cc/e/<code>` (p. ej. `0axaa004zbvs`), host que el provider no tenía registrado → `no extractor matched` → "enlaces no encontrados".
+- `embedorigin.cc` es Next.js ("Stream Origin"). La ficha trae `<script id="so-play">` JSON con `data.ad`, `data.f` (función JS 32-bit **aleatoria por carga**), `data.view`, `ads`, `duration=1289`, `hls=""`, `mp4=""`.
+- El player (`/_next/static/chunks/2gu3sp8njsi-w.js`) calcula `k = Function("t", f)(ad)` y pide `GET /e/<code>?ad=<ad>&k=<k>`, que devuelve `data.hls` (p. ej. `https://o4.so279tk.cc/file/<ts>/<token>/<uuid>/master.m3u8`) y `data.mp4`. Verificado con Chromium real (CDP): el `<video>` llega a `readyState=4`, `duration=1287.5`, y el CDN `o4.so279tk.cc` responde **200 `application/vnd.apple.mpegurl`** con cualquier UA (incluso ExoPlayerLib).
+- **Bloqueo del camino HTTP plano**: `ad` está ligado a la sesión TLS del navegador que lo generó. Reproduciendo los 3 pasos por `requests` con el `k` exacto (intérprete mini-JS validado 6/6 contra Node sobre variantes aleatorias de `f`) el servidor responde `error: "This link has expired, please reload the page"`; en cambio el `ad`+`k` **capturado de Chromium** sí devuelve `hls` incluso desde `requests` con el mismo UA. Por tanto el camino fiable es un Chromium/WebView real.
+
+**Fix v31**:
+1. Nuevo `EmbedOriginExtractor.kt` con `class EmbedOrigin : ExtractorApi()` (`mainUrl="https://embedorigin.cc"`), registrado en `LacartoonsPlugin.kt`, y `LacartoonsProvider.pluginContext` seteado en `load()`.
+2. `getUrl()` intenta primero `tryFastHttp(code)` (mini-intérprete de `f` + `?ad&k`, ~1 s, barato) y si no obtiene `hls` cae a `tryWebView(code)` (WebView real, `webViewMutex`, click en play, `shouldInterceptRequest` capturando `master.m3u8`, timeout 25 s). Emite `newExtractorLink(name, name, master, M3U8)` con `referer=https://embedorigin.cc/` y `User-Agent` Chrome/146.
+3. Versiones **31** en `LacartoonsProvider/build.gradle.kts` + `plugins.json`; `fileSize` 15000 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :LacartoonsProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v31 y abrir Liga de la Justicia T1E1. Esperado en `adb logcat -s EmbedOrigin:V LACartoonsProvider:V`: `WebView capturo master host=o4.so279tk.cc` o `master code=0axaa004zbvs host=...`, `extractor result host=embedorigin.cc matched=true emitted=1`.

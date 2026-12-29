@@ -13,6 +13,10 @@ import android.util.Log
 import org.json.JSONObject
 
 class LacartoonsProvider : MainAPI() {
+    companion object {
+        var pluginContext: android.content.Context? = null
+    }
+
     override var mainUrl = "https://www.lacartoons.com"
     override var name = "LACartoons"
     override var lang = "mx"
