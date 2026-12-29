@@ -173,7 +173,7 @@ class EmbedOrigin : ExtractorApi() {
             }
             result
         } finally {
-            
+
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                 runCatching { createdWv?.destroy() }
             }, 2000L)

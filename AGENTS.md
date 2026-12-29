@@ -7222,3 +7222,29 @@ El main thread quedó bloqueado >5 s. En v33, `finish()` ejecutaba `wv.stopLoadi
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :LacartoonsProvider:make --console=plain -q`.
 **Pendiente**: instalar v34 y reproducir Liga de la Justicia. Si el ANR persiste con `WebView init done` tardando >5 s, entonces el WebView no es viable en este WSA y habrá que retirar `tryWebView` (dejando solo la vía HTTP y el veredicto de limitación del entorno), igual que se hizo con AnimeNINJA.
+
+### ⚠️ Veredicto del ANR en WSA (29 Dic 2026) — NO es el plugin
+Logs `lj_v34.txt` / `lj_v34_crash.txt` (UTF-16, redirect de PowerShell 5.1):
+- **Cero líneas** de `EmbedOrigin` ni `LACartoonsProvider` en todo el buffer. El ANR ocurre a los **7 s** de poner CloudStream en primer plano (`10:40:44.742` → `InputDispatcher ... Waited 5004ms for MotionEvent` a `10:40:51.947`), antes de que el extractor siquiera arranque.
+- `Reason: Input dispatching timed out`, CPU de la app **3%**, sin `FATAL EXCEPTION`, sin `lowmemorykiller` (`dmesg` da `Permission denied` en WSA), y `Completed ANR in 1383ms` → `Killing 1670:... user request after error`.
+- El log anterior además arrancaba con `BOOT_COMPLETED` (reinicio de WSA), patrón ya documentado en TeleonlineProvider/DoggiTV: **ANR y cierre de CloudStream en WSA por congelamiento del emulador, independiente del proveedor**.
+- **Conclusión**: no tocar más el provider por este síntoma (v34 conserva la extracción de `embedorigin.cc` que ya funcionó en v31: `WebView capturo master host=o4.so279tk.cc` + `emitted=1`). Test de control: abrir CloudStream sin entrar a Liga de la Justicia y esperar 10 s; si да ANR igual, es 100% WSA. Para validar reproducción de Liga de la Justicia, probar en celular físico o cs3d (Windows), no en WSA.
+
+✅ **Verificado en celular físico (29 Dic)**: Liga de la Justicia y varias series reproducen con v34 en celular; el cierre era exclusivamente WSA.
+
+## AnimeonsenProvider v31 — posters de favoritos: puerto fijo garantizado + arranque asíncrono (29 Dic 2026)
+
+**Reporte del usuario**: los posters vuelven a aparecer en el catálogo, pero **al día siguiente no salen en favoritos** y tiene que volver a agregarlos.
+
+**Causa (código v30)**: los posters se sirven desde `AnimeOnsenImageProxy` en `http://127.0.0.1:17866/i/<id>` (CloudStream guarda esa URL en el favorito sin headers, y el CDN directo da 403 con UA Chrome/146 de Coil). Dos puntos frágiles:
+1. Si `17866` estaba ocupado al arrancar, `start()` caía a `ServerSocket(0)` (puerto efímero) → todas las URLs `17866` guardadas en favoritos morían hasta re-agregar.
+2. v23 quitó `ensureStarted()` de `Plugin.load()`, así que abrir favoritos directamente tras reiniciar podía hacer que Coil pidiera el poster antes de que el proxy escuchara → `Connection refused` cacheado.
+
+**Fix v31**:
+1. `AnimeOnsenImageProxy.start()` comprueba `isFixedPortAlive()` y **reutiliza el puerto 17866** si ya hay un listener; si no, abre **solo 17866** (sin fallback efímero), de modo que la URL de favoritos nunca cambia.
+2. `handle()` reintenta el fetch del CDN con 3 UAs (`okhttp/4.12.0`, `Aniyomi/App (mobile)`, `Mozilla/5.0 (Linux; Android 13)`) antes de devolver 502, evitando que Coil cachee un fallo transitorio de Cloudflare.
+3. `AnimeonsenPlugin.load()` arranca el proxy en un **hilo daemon asíncrono** (`ensureStarted()`), sin bloquear la carga del plugin (evita el problema que motivó v23 en WSA).
+4. Huella `BUILD v31 cargado ...`, versiones **31** en `AnimeonsenProvider/build.gradle.kts` + `plugins.json`; `fileSize` 73000 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :AnimeonsenProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v31 y verificar `ImageProxy escuchando en 17866` (o `reutiliza puerto fijo 17866`). Nota: los favoritos creados con v18-v21 guardan un puerto aleatorio antiguo y **no se reparan solos**; los creados/re-agregados con v22+ usan 17866 y con v31 no deberían volver a perderse.
