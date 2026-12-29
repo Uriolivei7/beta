@@ -7264,3 +7264,21 @@ Logs `lj_v34.txt` / `lj_v34_crash.txt` (UTF-16, redirect de PowerShell 5.1):
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RepelisHdProvider:make --console=plain -q`.
 **Pendiente**: compilar/subir cs3, actualizar `fileSize`, instalar y probar una película (Superman 2025) y una serie con fuentes (La Emperatriz). Logs: `adb logcat -s RepelisHD:V` → `loadLinks tt=... sources=...`, `emitPacked ... urls=...`, `loadLinks FIN ... emitidos=N`.
+
+✅ **Verificado v1 en dispositivo**: `BUILD v1 cargado`, `search 'un cuento de navidad' -> 6`, `loadLinks tt=tt1314715 s=1 e=1 sources=4`, `emitPacked dropload.io [LATINO] urls=1`, `emitPacked supervideo.tv [LATINO] urls=1`, `loadLinks FIN emitidos=4`. Dos ajustes en v2:
+
+## RepelisHdProvider v2 — interceptor CDN + búsqueda ampliada (29 Dic 2026)
+
+**Reporte del usuario**: los enlaces `dropload.io` y `superplayer.ws` dan `ERROR_CODE_IO_BAD_HTTP_STATUS (2004)`, y en la web "un cuento de navidad" muestra muchos más resultados que los 6 del plugin.
+
+**Causas**:
+1. El link unpacked necesita `Referer` del host del embed (`https://dr0pstream.com/`, `https://superplayer.ws/`) en **master, variante y segmentos**; sin `getVideoInterceptor` CS3 puede usar `CronetDataSource` sin aplicarlos en todas las etapas. Además el CDN puede responder 429/503 transitorio.
+2. `/buscar?q=un cuento de navidad` devuelve **60 tarjetas** en el sitio; el filtro v1 exigía los 4 tokens (`un`+`cuento`+`de`+`navidad`) y descartaba títulos perfectamente válidos como `Cuento de Navidad`, `Scrooge: Cuento de Navidad` o `Barbie en Un cuento de Navidad`.
+
+**Fix v2**:
+1. `getVideoInterceptor()` (se activa porque `source == name == "RePelisHD"`): fija UA Chrome/146 y `Accept` en todo request; para hosts `dropcdn`/`supercdn`/`doodstream` inyecta `Referer` + `Origin` desde `extractorLink.referer`; reintenta 429/503 una vez y loguea `[intercept] <code> <ct> <host><path>` para diagnosticar si persiste el 2004.
+2. `search()` ignora stopwords (`un/una/el/la/de/en/y/...`), puntúa por tokens significativos coincidentes, exige `min(2, tokens.size)` y ordena por relevancia; si quedan <3 resultados devuelve los del sitio. Log `search '...' -> N (site=M)`.
+3. Huella `BUILD v2 ...`, versiones **2** en `build.gradle.kts` + `plugins.json`; `fileSize` 0 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RepelisHdProvider:make --console=plain -q`.
+**Pendiente**: instalar v2 y probar el mismo episodio (`tt1314715`) + búsqueda "un cuento de navidad". Revisar `[intercept] <code>`: si algún master/variante/segmento sigue dando 403/429, ese log dará el host y etapa exactos.

@@ -21,7 +21,7 @@ import java.net.URLEncoder
 class RepelisHdProvider : MainAPI() {
     override var mainUrl = "https://repelis-hd.online"
     override var name = "RePelisHD"
-    override var lang = "es"
+    override var lang = "mx"
     override val hasMainPage = true
     override val hasDownloadSupport = false
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
@@ -30,6 +30,29 @@ class RepelisHdProvider : MainAPI() {
     private val apiOrigin = "https://playlatinsrc.co"
     private val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
     private val siteHeaders = mapOf("User-Agent" to ua, "Accept-Language" to "es-ES,es;q=0.9")
+
+    override fun getVideoInterceptor(extractorLink: ExtractorLink): okhttp3.Interceptor = okhttp3.Interceptor { chain ->
+        val original = chain.request()
+        val url = original.url.toString()
+        val ref = extractorLink.referer.takeIf { it.startsWith("http") }.orEmpty()
+        val host = original.url.host.lowercase()
+        val builder = original.newBuilder()
+            .header("User-Agent", ua)
+            .header("Accept", "*/*")
+        if (ref.isNotBlank() && (host.contains("dropcdn") || host.contains("supercdn") || host.contains("doodstream"))) {
+            builder.header("Referer", ref)
+            builder.header("Origin", ref.trimEnd('/'))
+        }
+        val req = builder.build()
+        val first = chain.proceed(req)
+        Log.d(tag, "[intercept] ${first.code} ${first.header("Content-Type") ?: "?"} $host${original.url.encodedPath}")
+        if (first.code != 429 && first.code != 503) return@Interceptor first
+        first.close()
+        Thread.sleep(1200L)
+        val retry = chain.proceed(req)
+        Log.d(tag, "[intercept] retry ${retry.code} $host${original.url.encodedPath}")
+        retry
+    }
 
     override val mainPage = mainPageOf(
         "/" to "Inicio",
@@ -61,10 +84,18 @@ class RepelisHdProvider : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val doc = getDoc("$mainUrl/buscar?q=$encoded") ?: return emptyList()
-        val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
-        val items = doc.select("a.cv[href]").mapNotNull { toCard(it) }
-            .filter { s -> tokens.isEmpty() || tokens.all { t -> fold(s.name).contains(fold(t)) } }
-        Log.d(tag, "search '$query' -> ${items.size}")
+        val stop = setOf("un", "una", "el", "la", "los", "las", "de", "del", "en", "y", "o", "con")
+        val tokens = query.trim().lowercase().split(Regex("\\s+"))
+            .filter { it.length >= 2 && it !in stop }
+        val scored = doc.select("a.cv[href]").mapNotNull { toCard(it) }.map { s ->
+            val name = fold(s.name)
+            val hits = if (tokens.isEmpty()) 1 else tokens.count { name.contains(fold(it)) }
+            s to hits
+        }
+        val need = minOf(2, tokens.size).coerceAtLeast(1)
+        var items = scored.filter { it.second >= need }.sortedByDescending { it.second }.map { it.first }
+        if (items.size < 3) items = scored.map { it.first }
+        Log.d(tag, "search '$query' -> ${items.size} (site=${scored.size})")
         return items
     }
 
