@@ -7332,3 +7332,21 @@ Con el Referer correcto, el master `https://vimeos.zip/hls2/pg/.../master.m3u8?.
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RepelisHdProvider:make --console=plain -q`.
 **Pendiente**: instalar v5 y reproducir Heffalump (`tt0407121`) → `Vimeos master ... cred=...`, `[intercept] vimeos path=... cred=true`, segmentos 200.
+
+## RepelisHdProvider v6 — series (Loki, 2 temporadas): `VideoObject.embedUrl` + `/api/folgen` (29 Dic 2026)
+
+**Reporte del usuario**: "ya están las películas, pero las series no me cargan: de prueba usa Loki, tiene 2 temporadas".
+
+**Verificado en vivo** (`https://repelis-hd.online/ver-serie/84958-loki-online-espanol`):
+1. El `tt` **NO** está en el JSON-LD `TVSeries` (no tiene `embedUrl`), sino en el **`VideoObject.embedUrl = https://playlatinsrc.co/serial/tt9140554`**. `load()` leía solo el primer LD `Movie`/`TVSeries` → `tt=null` → devolvía `null` → serie no cargaba.
+2. El HTML y el RSC `iniziale` (`mediaId=71825`, `stagioni=[1,2]`) traen **solo los 6 episodios de T1**. La T2 se obtiene con `GET https://repelis-hd.online/api/folgen?m=71825&s=2` → `{"ok":true,"episodi":[6]}` con `name`, `overview`, `foto`, `stream_available`. T1 y T2 tienen 6 episodios disponibles cada una.
+3. `playlatinsrc.co/api/embed-links` para `tt9140554` devuelve **ambas temporadas** (`season 1: 6 eps / 18 sources`, `season 2: 6 eps / 18 sources`), así que `loadLinks` ya las cubre sin cambios.
+
+**Fix v6 (`RepelisHdProvider.kt`)**:
+- `ldObjects(doc)` recorre TODOS los `<script type=application/ld+json]`; `embedUrl` se busca en cualquiera (incluye `VideoObject`) con fallback a regex `playlatinsrc\.co/(?:movie|serial)/(tt\d+)`.
+- `rscInitial(doc)` extrae del payload Next.js RSC `{"mediaId":...,"stagioni":[...]}` (desescapando `\"`).
+- `load()` pide `/api/folgen?m=<mediaId>&s=<season>` por cada temporada registrada (hasta 15) y construye los episodios con `name`, `description`, `posterUrl` (`foto`) y `data = {"tt","s","e"}` (sin visitar nunca la página de episodio protegida). Fallback al DOM `ol.ce-lista` si la API no devuelve nada.
+- Huella `BUILD v6 ...`; versiones **6** en `build.gradle.kts` + `plugins.json`; `fileSize` 0 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RepelisHdProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v6, abrir Loki y reproducir un episodio de T2. Esperado: `load SERIE 'Loki' tt=tt9140554 mediaId=71825 temporadas=2 episodios=12`, `loadLinks tt=tt9140554 s=2 e=1 ... sources>=1` y reproducción.

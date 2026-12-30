@@ -8,7 +8,7 @@ import android.util.Log
 @CloudstreamPlugin
 class RepelisHdPlugin : Plugin() {
     override fun load(context: Context) {
-        Log.i("RepelisHD", "BUILD v5 cargado - challenge vimeos con referer del padre videoapp.zip")
+        Log.i("RepelisHD", "BUILD v6 cargado - series: VideoObject.embedUrl + /api/folgen por temporada")
         registerMainAPI(RepelisHdProvider())
     }
 }

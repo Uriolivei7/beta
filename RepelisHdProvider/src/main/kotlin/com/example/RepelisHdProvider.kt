@@ -113,8 +113,10 @@ class RepelisHdProvider : MainAPI() {
             ?: return null
         val title = rawTitle.replace(Regex("""\s*online\s+HD\s*$""", RegexOption.IGNORE_CASE), "").trim()
         val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.takeIf { it.startsWith("http") }
-        val ld = jsonLd(doc)
-        val plot = ld?.optString("description", "").orEmpty()
+        val lds = ldObjects(doc)
+        val ld = lds.firstOrNull { it.optString("@type") in listOf("Movie", "TVSeries") }
+        val plot = (lds.firstOrNull { it.optString("@type") in listOf("Movie", "TVSeries", "VideoObject") }
+            ?.optString("description", "").orEmpty())
             .ifBlank { doc.selectFirst("meta[property=og:description]")?.attr("content")?.substringAfter("gratis en español latino y castellano, sin registro. ") }
             ?.trim()
         val badges = doc.select("ul.chh-badge li").map { it.text().trim() }
@@ -122,9 +124,11 @@ class RepelisHdProvider : MainAPI() {
         val score = badges.firstOrNull { it.contains("/10") }
             ?.substringBefore("/10")?.replace(Regex("""[^\d,.]"""), "")?.replace(',', '.')?.toFloatOrNull()
             ?.let { Score.from10(it) }
-        val tt = ld?.optString("embedUrl", "").orEmpty()
-            .ifBlank { doc.selectFirst("div.player iframe[src]")?.attr("abs:src") }
-            ?.let { Regex("""/(?:movie|serial)/(tt\d+)""").find(it)?.groupValues?.get(1) }
+        val embedRef = lds.mapNotNull { it.optString("embedUrl").takeIf { s -> s.isNotBlank() } }
+            .firstOrNull()
+            ?: doc.selectFirst("div.player iframe[src]")?.attr("abs:src")
+            ?: Regex("""playlatinsrc\.co/(?:movie|serial)/(tt\d+)""").find(doc.html())?.value
+        val tt = Regex("""/(?:movie|serial)/(tt\d+)""").find(embedRef.orEmpty())?.groupValues?.get(1)
         if (tt.isNullOrBlank()) {
             Log.w(tag, "load sin tt en $url")
             return null
@@ -139,23 +143,61 @@ class RepelisHdProvider : MainAPI() {
             }
         }
 
-        val episodes = doc.select("ol.ce-lista li a[href*=/temporada-]").mapNotNull { a ->
-            val href = a.attr("href")
-            val m = Regex("""/temporada-(\d+)/episodio-(\d+)""").find(href) ?: return@mapNotNull null
-            val s = m.groupValues[1].toIntOrNull() ?: return@mapNotNull null
-            val e = m.groupValues[2].toIntOrNull() ?: return@mapNotNull null
-            val epTitle = a.selectFirst(".ce-txt b")?.text()?.trim()
-                ?.replace(Regex("""^\d+x\d+\s*[·•-]\s*"""), "") ?: "Episodio $e"
-            val epPoster = a.selectFirst(".ce-foto img")?.attr("abs:src")
-            newEpisode("""{"tt":"$tt","s":$s,"e":$e}""") {
-                this.name = epTitle.ifBlank { "Episodio $e" }
-                this.season = s
-                this.episode = e
-                this.posterUrl = epPoster
+        val initial = rscInitial(doc)
+        val mediaId = initial?.optInt("mediaId", 0) ?: 0
+        val seasonNums = initial?.optJSONArray("stagioni")?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optInt("season_number") }
+                .filter { it > 0 }.distinct()
+        } ?: emptyList()
+        val episodes = mutableListOf<Episode>()
+        if (mediaId > 0 && seasonNums.isNotEmpty()) {
+            for (s in seasonNums.take(15)) {
+                try {
+                    val resp = app.get("$mainUrl/api/folgen?m=$mediaId&s=$s",
+                        headers = siteHeaders + ("Referer" to url) + ("Accept" to "application/json"),
+                        timeout = 15L).text
+                    val root = runCatching { JSONObject(resp) }.getOrNull() ?: continue
+                    if (!root.optBoolean("ok")) continue
+                    val arr = root.optJSONArray("episodi") ?: continue
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val e = o.optInt("episode_number")
+                        if (e <= 0 || o.optInt("stream_available", 1) == 0) continue
+                        val epName = o.optString("name").trim().ifBlank { "Episodio $e" }
+                        val epPoster = o.optString("foto").takeIf { it.startsWith("http") }
+                        val epPlot = o.optString("overview").trim().ifBlank { null }
+                        episodes.add(newEpisode("""{"tt":"$tt","s":$s,"e":$e}""") {
+                            this.name = epName
+                            this.season = s
+                            this.episode = e
+                            this.posterUrl = epPoster
+                            this.description = epPlot
+                        })
+                    }
+                } catch (ex: Exception) {
+                    if (ex is kotlinx.coroutines.CancellationException) throw ex
+                    Log.w(tag, "load folgen s=$s fallo: ${ex.message}")
+                }
             }
-        }.sortedWith(compareBy<Episode> { it.season ?: 0 }.thenBy { it.episode ?: 0 })
-        Log.d(tag, "load SERIE '$title' tt=$tt episodios=${episodes.size}")
-        return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+        }
+        if (episodes.isEmpty()) {
+            doc.select("ol.ce-lista li a[href*=/temporada-]").forEach { a ->
+                val m = Regex("""/temporada-(\d+)/episodio-(\d+)""").find(a.attr("href")) ?: return@forEach
+                val s = m.groupValues[1].toIntOrNull() ?: return@forEach
+                val e = m.groupValues[2].toIntOrNull() ?: return@forEach
+                val epTitle = a.selectFirst(".ce-txt b")?.text()?.trim()
+                    ?.replace(Regex("""^\d+x\d+\s*[·•-]\s*"""), "") ?: "Episodio $e"
+                episodes.add(newEpisode("""{"tt":"$tt","s":$s,"e":$e}""") {
+                    this.name = epTitle.ifBlank { "Episodio $e" }
+                    this.season = s
+                    this.episode = e
+                    this.posterUrl = a.selectFirst(".ce-foto img")?.attr("abs:src")
+                })
+            }
+        }
+        val sortedEps = episodes.sortedWith(compareBy<Episode> { it.season ?: 0 }.thenBy { it.episode ?: 0 })
+        Log.d(tag, "load SERIE '$title' tt=$tt mediaId=$mediaId temporadas=${seasonNums.size} episodios=${sortedEps.size}")
+        return newTvSeriesLoadResponse(title, url, TvType.TvSeries, sortedEps) {
             this.posterUrl = poster
             this.plot = plot
             this.year = year
@@ -393,17 +435,33 @@ class RepelisHdProvider : MainAPI() {
         } catch (_: Exception) { null }
     }
 
-    private fun jsonLd(doc: Document): JSONObject? {
+    private fun ldObjects(doc: Document): List<JSONObject> {
+        val out = mutableListOf<JSONObject>()
         for (s in doc.select("script[type=application/ld+json]")) {
             val raw = s.html().trim()
-            val objs = mutableListOf<JSONObject>()
-            runCatching {
-                val arr = JSONArray(raw)
-                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { objs.add(it) }
+            val arr = runCatching { JSONArray(raw) }.getOrNull()
+            if (arr != null) {
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(it) }
+            } else {
+                runCatching { out.add(JSONObject(raw)) }
             }
-            if (objs.isEmpty()) runCatching { objs.add(JSONObject(raw)) }
-            for (o in objs) {
-                if (o.optString("@type") in listOf("Movie", "TVSeries")) return o
+        }
+        return out
+    }
+
+    private fun rscInitial(doc: Document): JSONObject? {
+        val scripts = doc.select("script").joinToString("\n") { it.data() }
+        val start = scripts.indexOf("""{\"mediaId\":""")
+        if (start < 0) return null
+        val chunk = scripts.substring(start).replace("\\\"", "\"").replace("\\\\", "\\")
+        var depth = 0
+        for (i in chunk.indices) {
+            when (chunk[i]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return runCatching { JSONObject(chunk.substring(0, i + 1)) }.getOrNull()
+                }
             }
         }
         return null

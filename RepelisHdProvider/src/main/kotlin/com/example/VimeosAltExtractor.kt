@@ -21,7 +21,7 @@ class VimeosAlt : ExtractorApi() {
         callback: (ExtractorLink) -> Unit
     ) {
         val embedUrl = if (!url.contains("/embed-")) "$mainUrl/embed-${url.substringAfterLast("/")}" else url
-        
+
         val parentRef = referer?.takeIf { it.startsWith("http") } ?: "$mainUrl/"
         var res = app.get(embedUrl, referer = parentRef, headers = mapOf("User-Agent" to ua),
             timeout = 20L).text
