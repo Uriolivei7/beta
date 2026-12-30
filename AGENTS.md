@@ -7315,3 +7315,20 @@ Es **exactamente el mismo backend `vimeos.net` que ya resuelve `LamovieProvider`
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RepelisHdProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v4 y reproducir La película de Heffalump (`tt0407121`). Esperado: `loadLinks tt=tt0407121 sin fuentes en playlatinsrc, probando alternativas`, `emitAlt videoapi -> vimeos embed`, `Vimeos master ... cred=...`, `[intercept] vimeos path=... cred=true` y segmentos 200.
+
+### RepelisHdProvider v5 — challenge vimeos atado al Referer del padre (29 Dic 2026)
+
+**Log del dispositivo (v4)**: `emitAlt videoapi -> vimeos embed` OK, pero `Vimeos challenge code=200 len=1268` → `Vimeos sin master len=1268 xvs=false`.
+
+**Causa raíz reproducida en PC**: `VimeosAlt.getUrl()` pasaba `referer = "$mainUrl/"` (`https://vimeos.net/`) al GET del embed, pero el form `pg_challenge` genera `pg_context` con el **Referer del iframe padre real** (`https://videoapp.zip/`). Matriz:
+| GET Referer | POST del challenge | Resultado |
+|---|---|---|
+| `https://vimeos.net/` (v4) | `Referer: embed` | **903 B** (`<title>Player</title>`, sin stream) — en el móvil 1268 B |
+| `https://videoapp.zip/` | `Referer: https://videoapp.zip/` | **40155 B** con `CONFIG.pgRuntimeGrant.url` + `credential` + `default_subs` |
+
+Con el Referer correcto, el master `https://vimeos.zip/hls2/pg/.../master.m3u8?...` + variante + `seg-0.ts` responden **200 `video/MP2T` sync `0x47`** usando `X-XVS-Playback: <credential>` (mismo header que inyecta `getVideoInterceptor`).
+
+**Fix v5 (`VimeosAltExtractor.kt`)**: usa `parentRef = referer ?: "$mainUrl/"` tanto en el GET como en el POST del challenge (`emitAlt` ya pasa `videoApi` = `https://videoapp.zip/e/movie/13682`). Además extrae los subtítulos de `default_subs` del `CONFIG` embebido (`Spanish`, `English`). Versiones **5** en `build.gradle.kts` + `plugins.json`; huella `BUILD v5`; `fileSize` 0 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RepelisHdProvider:make --console=plain -q`.
+**Pendiente**: instalar v5 y reproducir Heffalump (`tt0407121`) → `Vimeos master ... cred=...`, `[intercept] vimeos path=... cred=true`, segmentos 200.

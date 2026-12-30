@@ -21,14 +21,16 @@ class VimeosAlt : ExtractorApi() {
         callback: (ExtractorLink) -> Unit
     ) {
         val embedUrl = if (!url.contains("/embed-")) "$mainUrl/embed-${url.substringAfterLast("/")}" else url
-        var res = app.get(embedUrl, referer = "$mainUrl/", headers = mapOf("User-Agent" to ua),
+        
+        val parentRef = referer?.takeIf { it.startsWith("http") } ?: "$mainUrl/"
+        var res = app.get(embedUrl, referer = parentRef, headers = mapOf("User-Agent" to ua),
             timeout = 20L).text
         if (res.contains("name=\"pg_challenge\"") || res.contains("Loading video")) {
             val fields = Regex("""name="([^"]+)"\s+value="([^"]*)"""")
                 .findAll(res).associate { it.groupValues[1] to it.groupValues[2] }
             if (fields["pg_challenge"] != null) {
                 try {
-                    val post = app.post(embedUrl, referer = embedUrl, headers = mapOf(
+                    val post = app.post(embedUrl, referer = parentRef, headers = mapOf(
                         "Origin" to mainUrl, "User-Agent" to ua,
                         "Content-Type" to "application/x-www-form-urlencoded"
                     ), data = fields, timeout = 20L)
@@ -53,6 +55,13 @@ class VimeosAlt : ExtractorApi() {
             Log.d("RepelisHD", "Vimeos master len=${masterUrl.length} cred=${credential.take(8)}")
         } else {
             Log.w("RepelisHD", "Vimeos sin master len=${res.length} xvs=${res.contains("data-xvs-file-id")}")
+        }
+        Regex("""\{"code":"[^"]*","lang":"([^"]*)","url":"([^"]+)"\}""").findAll(res).forEach { m ->
+            val subUrl = m.groupValues[2].replace("\\/", "/")
+            if (!subUrl.startsWith("http")) return@forEach
+            subtitleCallback(newSubtitleFile(m.groupValues[1], subUrl) {
+                this.headers = mapOf("Referer" to "$mainUrl/", "User-Agent" to ua)
+            })
         }
         val unpacked = runCatching { getAndUnpack(Jsoup.parse(res, embedUrl).select("script")
             .firstOrNull { it.data().contains("eval(function(p,a,c,k,e,d)") }?.data().orEmpty()) }.getOrNull() ?: res
