@@ -7282,3 +7282,36 @@ Logs `lj_v34.txt` / `lj_v34_crash.txt` (UTF-16, redirect de PowerShell 5.1):
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RepelisHdProvider:make --console=plain -q`.
 **Pendiente**: instalar v2 y probar el mismo episodio (`tt1314715`) + búsqueda "un cuento de navidad". Revisar `[intercept] <code>`: si algún master/variante/segmento sigue dando 403/429, ese log dará el host y etapa exactos.
+
+✅ **Verificado v2 en dispositivo**: `BUILD v2 cargado`, `search 'un cuento de navidad' -> 11 (site=60)`, `loadLinks tt=tt0104940 s=1 e=1 sources=8` → `emitPacked dropload.io/supervideo.tv [LATINO/CASTELLANO] urls=1` → `emitidos=8`, `[intercept] 200 application/vnd.apple.mpegurl ...master.m3u8`, `200 video/MP2T ...seg-1..345` → **reproduce fluido**; también `tt29033964` reproduce.
+
+## RepelisHdProvider v3 — caso Heffalump: fuente vacía en origen (29 Dic 2026)
+
+**Reporte**: "ya me reproduce, pero en la película de Heffalump me sale enlaces no encontrados".
+
+**Verificado en vivo** (`/ver-pelicula/13682-la-pelicula-de-heffalump-online-espanol`, `tt0407121`):
+- `GET https://playlatinsrc.co/movie/tt0407121` → 200 con token; `POST /api/embed-links` → `{"ok":true,"sources":[]}` (**sin fuentes**).
+- `GET /serial/tt0407121` → sin token, deja solo el iframe alternativo `https://unlimplay.com/f/embed/tv/tt0407121/1/1`, que responde **403 `{"error":"Sitio no autorizado"}`** con Referer/Origin de `repelis-hd.online` y `playlatinsrc.co`. No es un header ni un bug del parser: el título no está disponible en los servidores de PlayLatinSRC ni en su respaldo.
+- Otros títulos del catálogo (Bonanza `tt0052451`, Spy x Family `tt13706018`) tampoco tienen fuentes en PlayLatinSRC (`sources: []` en la API), mientras La Emperatriz `tt13720112` sí trae 54.
+
+**Fix v3 (solo diagnóstico)**: log `loadLinks tt=... sin fuentes en playlatinsrc (titulo no disponible en el proveedor)` y, si falta el token, `alt=unlimplay (Sitio no autorizado)`. Versiones **3** en `build.gradle.kts` + `plugins.json`, huella `BUILD v3`. `fileSize` 0 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RepelisHdProvider:make --console=plain -q`.
+
+## RepelisHdProvider v4 — Heffalump SÍ se puede reproducir: alternativas `videoapi`/`vimeos` (29 Dic 2026)
+
+**Corrección al veredicto v3**: el usuario confirmó que Heffalump **sí reproduce en la web**, así que existía una fuente que no habíamos visto. Captura con Chromium real (CDP) de `/ver-pelicula/13682-la-pelicula-de-heffalump-online-espanol` reveló que `playlatinsrc.co/movie/tt0407121` carga **`https://playlatinsrc.co/embed/download/tt0407121`** y define tres constantes de fuentes alternativas cuando `/api/embed-links` devuelve `sources: []`:
+- `VIDEOAPI_URL = "https://videoapp.zip/e/movie/13682"` → **200** con `<iframe id="frame" src="https://vimeos.net/embed-2v0hiw3t86bj.html?cf=<JWT>">`
+- `VIMEUS_URL = "https://vimeus.net/e/movie?imdb=tt0407121&view_key=..."` → 200, mismo backend vimeos
+- `ALT_URL = "https://unlimplay.com/f/embed/movie/tt0407121"` → 403 `Sitio no autorizado` (descartada)
+
+Es **exactamente el mismo backend `vimeos.net` que ya resuelve `LamovieProvider`** (`X-XVS-Playback` en master + segmentos, verificado en dispositivo).
+
+**Fix v4**:
+1. Nuevo `VimeosAltExtractor.kt` (`VimeosAlt : ExtractorApi`, port de `Vimeos` de Lamovie con `creds` y tag `RepelisHD`): resuelve `pg_challenge` si aparece, extrae `window.xvsPlayback.url` + `credential` y emite el master M3U8 con `X-XVS-Playback`.
+2. `emitAlt()` en `RepelisHdProvider`: si `sources` está vacío, extrae `VIDEOAPI_URL`/`VIMEUS_URL` de la página de PlayLatinSRC, abre `videoapp.zip` → `vimeos.net/embed-...html?cf=` y llama `VimeosAlt().getUrl(...)`.
+3. `getVideoInterceptor` ampliado: para `vimeos.zip`/`vimeos.net` inyecta `X-XVS-Playback` desde `VimeosAlt.creds[extractorLink.url]` en master y segmentos, con log `[intercept] vimeos path=... cred=...`.
+4. Huella `BUILD v4 ...`, versiones **4** en `build.gradle.kts` + `plugins.json`; `fileSize` 0 pendiente.
+
+**Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RepelisHdProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v4 y reproducir La película de Heffalump (`tt0407121`). Esperado: `loadLinks tt=tt0407121 sin fuentes en playlatinsrc, probando alternativas`, `emitAlt videoapi -> vimeos embed`, `Vimeos master ... cred=...`, `[intercept] vimeos path=... cred=true` y segmentos 200.

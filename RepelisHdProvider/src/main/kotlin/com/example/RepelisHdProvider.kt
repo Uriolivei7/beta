@@ -43,6 +43,11 @@ class RepelisHdProvider : MainAPI() {
             builder.header("Referer", ref)
             builder.header("Origin", ref.trimEnd('/'))
         }
+        if (host.contains("vimeos.zip") || host.contains("vimeos.net")) {
+            val cred = VimeosAlt.creds[extractorLink.url]
+            if (!cred.isNullOrBlank()) builder.header("X-XVS-Playback", cred)
+            Log.d(tag, "[intercept] vimeos path=${original.url.encodedPath} cred=${!cred.isNullOrBlank()}")
+        }
         val req = builder.build()
         val first = chain.proceed(req)
         Log.d(tag, "[intercept] ${first.code} ${first.header("Content-Type") ?: "?"} $host${original.url.encodedPath}")
@@ -182,7 +187,8 @@ class RepelisHdProvider : MainAPI() {
             val playerPage = app.get("$apiOrigin/$pagePath", headers = siteHeaders, timeout = 20L).text
             val token = Regex("""token:\s*"([^"]+)""").find(playerPage)?.groupValues?.get(1)
             if (token.isNullOrBlank()) {
-                Log.w(tag, "loadLinks sin token tt=$tt len=${playerPage.length}")
+                val alt = Regex("""<iframe[^>]*src="([^"]*unlimplay\.com[^"]*)"""").find(playerPage)?.groupValues?.get(1)
+                Log.w(tag, "loadLinks sin token tt=$tt len=${playerPage.length} alt=${if (alt.isNullOrBlank()) "ninguna" else "unlimplay (Sitio no autorizado)"}")
                 return false
             }
             val body = """{"type":"${if (isMovie) "movie" else "tv"}","id":"$tt","token":"$token"}"""
@@ -211,6 +217,11 @@ class RepelisHdProvider : MainAPI() {
             val items = (0 until sources.length()).mapNotNull { sources.optJSONObject(it) }
                 .sortedBy { s -> langOrder.indexOf(s.optString("version").lowercase()).let { if (it < 0) 9 else it } }
             Log.d(tag, "loadLinks tt=$tt s=$season e=$episode sources=${items.size}")
+            if (items.isEmpty()) {
+                Log.w(tag, "loadLinks tt=$tt sin fuentes en playlatinsrc, probando alternativas (videoapi/vimeus)")
+                emitAlt(playerPage, tt, isMovie, countingCallback, subtitleCallback)
+                return emitted > 0
+            }
 
             for (src in items) {
                 val url = src.optString("url").ifBlank { continue }
@@ -231,6 +242,46 @@ class RepelisHdProvider : MainAPI() {
         }
         Log.d(tag, "loadLinks FIN tt=$tt emitidos=$emitted")
         return emitted > 0
+    }
+
+    private suspend fun emitAlt(
+        playerPage: String,
+        tt: String,
+        isMovie: Boolean,
+        callback: (ExtractorLink) -> Unit,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ) {
+        val unescape = { s: String -> s.replace("\\/", "/") }
+        val videoApi = Regex("""VIDEOAPI_URL\s*=\s*"([^"]+)"""").find(playerPage)
+            ?.groupValues?.get(1)?.let(unescape).orEmpty()
+        val vimeus = Regex("""VIMEUS_URL\s*=\s*"([^"]+)"""").find(playerPage)
+            ?.groupValues?.get(1)?.let(unescape).orEmpty()
+        Log.d(tag, "emitAlt tt=$tt videoApi=${videoApi.isNotBlank()} vimeus=${vimeus.isNotBlank()}")
+        val apiReferer = "$apiOrigin/${if (isMovie) "movie" else "serial"}/$tt"
+        if (videoApi.startsWith("http")) {
+            try {
+                val html = app.get(videoApi, headers = siteHeaders + ("Referer" to apiReferer), timeout = 20L).text
+                val vimeosEmbed = Regex("""<iframe[^>]*src="(https?://vimeos\.net/embed-[^"]+)"""")
+                    .find(html)?.groupValues?.get(1)?.let(unescape)
+                if (!vimeosEmbed.isNullOrBlank()) {
+                    Log.d(tag, "emitAlt videoapi -> vimeos embed")
+                    VimeosAlt().getUrl(vimeosEmbed, videoApi, subtitleCallback, callback)
+                } else {
+                    Log.w(tag, "emitAlt videoapi sin iframe vimeos len=${html.length}")
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.w(tag, "emitAlt videoapi fallo: ${e.message}")
+            }
+        }
+        if (vimeus.contains("vimeos.net/embed-")) {
+            try {
+                VimeosAlt().getUrl(vimeus, apiReferer, subtitleCallback, callback)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.w(tag, "emitAlt vimeus fallo: ${e.message}")
+            }
+        }
     }
 
     private fun findSeason(arr: JSONArray, num: Int): JSONObject? {
