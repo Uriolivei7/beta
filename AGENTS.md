@@ -7461,3 +7461,21 @@ Danimados v22 / SeriesKao v47 / SoloLatino v55
 
 **Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores** en los 3 modulos. Versiones Danimados **22**, SeriesKao **47**, SoloLatino **55** en `build.gradle.kts` + `plugins.json`; `fileSize` pendiente. **No compilado con Gradle por regla del repo.**
 **Pendiente en dispositivo**: instalar y repetir The Looney Tunes Show (Danimados) / un episodio VidHide (SeriesKao). Esperado `[VidHide] Turbovio OK ...` y enlace `Danimados [VidHide]` / `SeriesKao ...[VidHide]`.
+
+## SerieskaoProvider v48 - despachar los 4 enlaces descifrados de embed69/vidurl (30 Dic 2026)
+
+**Log del dispositivo (v47)**: `loadLinks decrypted total=4` (vidhigh, voe, filesunny, uqload) pero `FIN emitidos=2`:
+- `vidhigh-player.com/k5uDGOfIc4c` y `vidhigh-player.com/1jLxCbQWHWk` -> `fallback a loadExtractor` -> 0 links (no entraba en `vidHideHosts`).
+- `filesunny-play.com/j0m6` / `bg91` -> `fallback a loadExtractor` -> 0 links (no contiene `streamwish`).
+- `uqload.vc/embed-...html` -> `fallback a loadExtractor` -> 0 links (CS3 no cubre `.vc`).
+- `voe` si emitio 2 links (ALTCHA OK).
+
+**Fix v48**:
+1. Rama VidHide ampliada con `domain.contains("vidhigh-")` -> `tryKaoVidhigh(url, source, "VidHide", callback)`.
+2. Rama StreamWish ampliada con `filesunny-play.com`/`playnixes.com` -> `tryKaoVidhigh(url, source, "StreamWish", callback)` (Turbovio directo); `hglink.to`/`streamwish.to` siguen por `tryKaoStreamwishTurbovio`.
+3. Nueva rama `domain.contains("uqload.")` -> `tryKaoUqload()` (desempaqueta `unpackPackedJS` y emite `$source[Uqload]`).
+4. `tryKaoVidhigh` recibe `label` para rotular `[VidHide]` o `[StreamWish]`; conserva el seguimiento de redirects 301/302 de v47.
+5. Huella `BUILD v48 cargado`; versiones **48** en `build.gradle.kts` + `plugins.json`; `fileSize` 87345 pendiente.
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :SerieskaoProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v48 y repetir Looney Tunes S1E4. Esperado `FIN emitidos=5`: `LATINO[Voe]`, `LATINO[Voe (MP4)]`, `LATINO[VidHide]`, `LATINO[StreamWish]`, `LATINO[Uqload]`.

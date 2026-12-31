@@ -1154,8 +1154,8 @@ suspend fun loadKaoSourceExtractor(
     val domain = try { java.net.URL(url).host.lowercase() } catch (_: Exception) { "" }
     val vidHideHosts = kaoVidHideMirrorHosts + "vidhidepro.com"
     val customHandled = when {
-        domain in vidHideHosts -> {
-            val turbovioOk = tryKaoVidhigh(url, source, callback)
+        domain in vidHideHosts || domain.contains("vidhigh-") -> {
+            val turbovioOk = tryKaoVidhigh(url, source, "VidHide", callback)
             if (turbovioOk) {
                 true
             } else {
@@ -1187,9 +1187,13 @@ suspend fun loadKaoSourceExtractor(
                 )
             }
         }
-        domain.contains("streamwish") -> {
-            val code = Regex("""/e/([^/?#]+)""").find(url)?.groupValues?.get(1)
-            val turbovioOk = if (!code.isNullOrBlank()) tryKaoStreamwishTurbovio(code, source, callback) else false
+        domain.contains("streamwish") || domain.contains("filesunny-play.com") || domain.contains("playnixes.com") -> {
+            val turbovioOk = if (domain.contains("filesunny-play.com") || domain.contains("playnixes.com")) {
+                tryKaoVidhigh(url, source, "StreamWish", callback)
+            } else {
+                val code = Regex("""/e/([^/?#]+)""").find(url)?.groupValues?.get(1)
+                if (!code.isNullOrBlank()) tryKaoStreamwishTurbovio(code, source, callback) else false
+            }
             if (turbovioOk) true else {
 
             var directOk = false
@@ -1248,6 +1252,10 @@ suspend fun loadKaoSourceExtractor(
             }
             true
             }
+        }
+        domain.contains("uqload.") -> {
+            count += tryKaoUqload(url, source, callback)
+            true
         }
         else -> false
     }
@@ -1435,6 +1443,7 @@ suspend fun extractKaoEmbed69(
 private suspend fun tryKaoVidhigh(
     url: String,
     source: String,
+    label: String,
     callback: (ExtractorLink) -> Unit
 ): Boolean {
     val host = runCatching { java.net.URL(url).host.lowercase() }.getOrDefault("")
@@ -1453,7 +1462,7 @@ private suspend fun tryKaoVidhigh(
         }
         val res = VidhighResolver.resolve(finalUrl) ?: continue
         res.sources.forEachIndexed { idx, u ->
-            callback(newExtractorLink("SeriesKao", "$source[VidHide${if (idx == 0) "" else " Alt $idx"}]", u) {
+            callback(newExtractorLink("SeriesKao", "$source[$label${if (idx == 0) "" else " Alt $idx"}]", u) {
                 this.type = if (u.contains(".m3u8") || u.contains(".txt")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                 this.referer = res.referer
                 this.headers = mapOf(
@@ -1502,4 +1511,35 @@ private suspend fun tryKaoStreamwishTurbovio(
         }
     }
     return false
+}
+
+
+private suspend fun tryKaoUqload(
+    url: String,
+    source: String,
+    callback: (ExtractorLink) -> Unit
+): Int {
+    val host = runCatching { java.net.URL(url).host }.getOrDefault("uqload.vc")
+    val origin = "https://$host/"
+    val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
+    return try {
+        val html = app.get(url, headers = mapOf("User-Agent" to ua, "Referer" to "https://serieskao.top/"), timeout = 15L).text
+        val unpacked = unpackPackedJS(html) ?: html
+        val urls = Regex("""https?://[^"'\s\\]+\.(?:m3u8|mp4)[^"'\s\\]*""")
+            .findAll(unpacked).map { it.value }.distinct().toList()
+        for (u in urls) {
+            callback(newExtractorLink("SeriesKao", "$source[Uqload]", u) {
+                this.type = if (u.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                this.referer = origin
+                this.headers = mapOf("User-Agent" to ua, "Referer" to origin)
+                this.quality = Qualities.Unknown.value
+            })
+        }
+        Log.d(KAO_TAG, "[Uqload] host=$host unpacked=${unpacked != html} urls=${urls.size}")
+        urls.size
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        Log.w(KAO_TAG, "[Uqload] fallo: ${e.message}")
+        0
+    }
 }
