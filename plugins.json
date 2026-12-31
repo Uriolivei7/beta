@@ -77,7 +77,7 @@
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/SoloLatinoProvider.cs3",
   "status": 1,
-  "version": 55,
+  "version": 56,
   "apiVersion": 1,
   "name": "SoloLatino",
   "internalName": "SoloLatinoProvider",
@@ -576,7 +576,7 @@
  {
   "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/MhdflixProvider.cs3",
   "status": 1,
-  "version": 26,
+  "version": 27,
   "apiVersion": 1,
   "name": "MHDFLIX",
   "internalName": "MhdflixProvider",

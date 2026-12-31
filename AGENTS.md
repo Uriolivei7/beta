@@ -7526,3 +7526,18 @@ Danimados v22 / SeriesKao v47 / SoloLatino v55
 
 **Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :LacartoonsProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v35 y probar `/serie/359` (debe emitir 2 HLS via Cubeembed) y `/serie/360` (VidHide via `LACartoonsVidHide`). Si `/serie/359` sigue en 0, pegar las lineas `LACartoonsProvider` y `Cubeembed` desde `loadLinks called` hasta `loadLinks returning`.
+
+## SoloLatinoProvider v56 + MhdflixProvider v27 - filesunny directo y VOE brittanytotalunder (31 Dic 2026)
+
+**Reporte del usuario**: Sololatino `scooby-doo-misterios-s-a/temporada-1/episodio-1` no detecta el enlace `filesunny` (ya no viene como `hglink.to`/streamwish, sino `filesunny` directo). Mhdflix `episode/69882/matemos-a-hitler-2` no detecta VOE, solo VidHide.
+
+**Verificado en vivo**:
+- Mhdflix `/api/links?id=69882&type=episode` devuelve 3 links: `minochinos.com/embed/kiyg3yy46pdd`, `hglink.to/e/d2gtekyhani6`, `voe.sx/e/tecwrjpsh5zs`. `voe.sx/e/tecwrjpsh5zs` -> stub 755 B -> JS redirect -> `https://brittanytotalunder.com/e/tecwrjpsh5zs` (ALTCHA `Confirm you're human`), mirror ausente en `MhdflixVoe.voeMirrors`.
+- `filesunny-play.com`/`todayfiles-play.com` usan el mismo Turbovio de `VidhighResolver` (verificado en Danimados/SeriesKao), pero SoloLatino solo tenia rama para `vidhigh-` -> `filesunny` caia en `loadExtractor` -> 0 links.
+
+**Fixes**:
+1. SoloLatino v56: rama `vidhigh-` ampliada con `filesunny`, `playnixes`, `*-play.com` -> `VidhighResolver` y etiqueta `$source[StreamWish]` (o `[VidHigh]` para vidhigh-*).
+2. Mhdflix v27: `brittanytotalunder.com` anadido primero a `MhdflixVoe.voeMirrors`, nueva subclase `MhdflixVoeBrittany` registrada, y timeout del solver VOE subido de 45 s a 75 s (PoW en dispositivo puede tardar >45 s).
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores** en ambos. Versiones SoloLatino **56** y Mhdflix **27** en `build.gradle.kts` + `plugins.json`; huellas `BUILD v56`/`BUILD v27`; `fileSize` pendiente (60000 / 65000). **No compilado con Gradle por regla del repo.**
+**Pendiente en dispositivo**: instalar y probar (1) Scooby-Doo Misterios S.A T1E1 -> `LATINO[StreamWish]` desde `filesunny-play.com`/`todayfiles-play.com`; (2) Mhdflix 69882 -> `[Voe]` ademas de VidHide (log `[Voe] POST solucion -> code=200 gate=false`).

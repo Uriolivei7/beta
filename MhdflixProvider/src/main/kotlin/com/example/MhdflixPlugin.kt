@@ -7,6 +7,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class MhdflixPlugin : Plugin() {
     override fun load(context: Context) {
+        android.util.Log.i("Mhdflix-Links", "BUILD v27 cargado - VOE mirror brittanytotalunder + timeout 75s")
         MhdflixProvider.pluginContext = context.applicationContext
         registerMainAPI(MhdflixProvider())
         registerExtractorAPI(ByseExtractor())
@@ -14,6 +15,7 @@ class MhdflixPlugin : Plugin() {
         registerExtractorAPI(MhdflixVidHide())
         registerExtractorAPI(MhdflixStreamWish())
         registerExtractorAPI(MhdflixVoe())
+        registerExtractorAPI(MhdflixVoeBrittany())
         registerExtractorAPI(MhdflixVoeYipsu())
         registerExtractorAPI(MhdflixVoeDonald())
         registerExtractorAPI(MhdflixVoeCharles())

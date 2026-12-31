@@ -1458,7 +1458,8 @@ suspend fun loadSourceNameExtractor(
             true
             }
         }
-        domain.contains("vidhigh-") -> {
+        domain.contains("vidhigh-") || domain.contains("filesunny") || domain.contains("playnixes") || domain.endsWith("-play.com") -> {
+            val label = if (domain.contains("filesunny") || domain.contains("playnixes") || domain.endsWith("-play.com")) "StreamWish" else "VidHigh"
             val finalUrl = try {
                 app.get(url, headers = mapOf("User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"),
                     timeout = 15L).url
@@ -1469,7 +1470,7 @@ suspend fun loadSourceNameExtractor(
             } else {
                 res.sources.forEachIndexed { idx, u ->
                     count++
-                    callback(newExtractorLink("SoloLatino", "$source[VidHigh${if (idx == 0) "" else " Alt $idx"}]", u) {
+                    callback(newExtractorLink("SoloLatino", "$source[$label${if (idx == 0) "" else " Alt $idx"}]", u) {
                         this.type = if (u.contains(".m3u8") || u.contains(".txt")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                         this.referer = res.referer
                         this.headers = mapOf(

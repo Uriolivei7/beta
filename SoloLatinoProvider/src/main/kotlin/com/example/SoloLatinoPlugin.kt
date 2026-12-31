@@ -8,7 +8,7 @@ import com.lagradost.cloudstream3.MainAPI
 @CloudstreamPlugin
 class SoloLatinoPlugin : Plugin() {
     override fun load(context: Context) {
-        android.util.Log.i("SoloLatino", "BUILD v55 cargado - VidHide sigue redirect 301/302 antes de Turbovio")
+        android.util.Log.i("SoloLatino", "BUILD v56 cargado - filesunny/playnixes resueltos como StreamWish Turbovio")
         SoloLatinoProvider.pluginContext = context
         registerMainAPI(SoloLatinoProvider())
         registerExtractorAPI(VoeExtractor())
