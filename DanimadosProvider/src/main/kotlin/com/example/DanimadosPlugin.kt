@@ -7,6 +7,7 @@ import android.content.Context
 @CloudstreamPlugin
 class DanimadosPlugin: Plugin() {
     override fun load(context: Context) {
+        android.util.Log.i("Danimados", "BUILD v20 cargado - StreamWish y VidHide via Turbovio")
         DanimadosProvider.pluginContext = context
         registerMainAPI(DanimadosProvider())
     }

@@ -1155,17 +1155,22 @@ suspend fun loadKaoSourceExtractor(
     val vidHideHosts = kaoVidHideMirrorHosts + "vidhidepro.com"
     val customHandled = when {
         domain in vidHideHosts -> {
-            val emitVidHide: (ExtractorLink) -> Unit = { link ->
-                count++
-                outerScope.launch { callback.invoke(link) }
-            }
-            val directOk = tryVidHideProExtraction(url, referer ?: url, source, subtitleCallback, emitVidHide)
-            if (!directOk && domain != "vidhidepro.com") {
-                val canonical = fixHostsLinks(url)
-                Log.w(KAO_TAG, "[VH-Pro] mirror falló; intentando host canónico: ${canonical.take(120)}")
-                tryVidHideProExtraction(canonical, referer ?: url, source, subtitleCallback, emitVidHide)
+            val turbovioOk = tryKaoVidhigh(url, source, callback)
+            if (turbovioOk) {
+                true
             } else {
-                directOk
+                val emitVidHide: (ExtractorLink) -> Unit = { link ->
+                    count++
+                    outerScope.launch { callback.invoke(link) }
+                }
+                val directOk = tryVidHideProExtraction(url, referer ?: url, source, subtitleCallback, emitVidHide)
+                if (!directOk && domain != "vidhidepro.com") {
+                    val canonical = fixHostsLinks(url)
+                    Log.w(KAO_TAG, "[VH-Pro] mirror falló; intentando host canónico: ${canonical.take(120)}")
+                    tryVidHideProExtraction(canonical, referer ?: url, source, subtitleCallback, emitVidHide)
+                } else {
+                    directOk
+                }
             }
         }
         domain.contains("voe.sx") -> tryVoeExtraction(url, referer ?: url, subtitleCallback) { link ->
@@ -1183,6 +1188,9 @@ suspend fun loadKaoSourceExtractor(
             }
         }
         domain.contains("streamwish") -> {
+            val code = Regex("""/e/([^/?#]+)""").find(url)?.groupValues?.get(1)
+            val turbovioOk = if (!code.isNullOrBlank()) tryKaoStreamwishTurbovio(code, source, callback) else false
+            if (turbovioOk) true else {
 
             var directOk = false
             try {
@@ -1239,6 +1247,7 @@ suspend fun loadKaoSourceExtractor(
                 if (count == 0) Log.w(KAO_TAG, "[SW] WebView sin links: $url")
             }
             true
+            }
         }
         else -> false
     }
@@ -1420,4 +1429,70 @@ suspend fun extractKaoEmbed69(
     } catch (e: Exception) {
         Log.e(KAO_TAG, "embed69 - error: ${e.message}")
     }
+}
+
+
+private suspend fun tryKaoVidhigh(
+    url: String,
+    source: String,
+    callback: (ExtractorLink) -> Unit
+): Boolean {
+    val host = runCatching { java.net.URL(url).host.lowercase() }.getOrDefault("")
+    val code = url.trimEnd('/').substringAfterLast('/')
+    val candidates = mutableListOf(url)
+    if (host in kaoVidHideMirrorHosts || host.contains("vidhigh-")) {
+        candidates.add("https://vidhigh-player.com/$code")
+    }
+    for (entry in candidates) {
+        val res = VidhighResolver.resolve(entry) ?: continue
+        res.sources.forEachIndexed { idx, u ->
+            callback(newExtractorLink("SeriesKao", "$source[VidHide${if (idx == 0) "" else " Alt $idx"}]", u) {
+                this.type = if (u.contains(".m3u8") || u.contains(".txt")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                this.referer = res.referer
+                this.headers = mapOf(
+                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+                    "Referer" to res.referer,
+                    "Origin" to res.origin,
+                    "Accept" to "*/*",
+                )
+                this.quality = Qualities.Unknown.value
+            })
+        }
+        Log.d(KAO_TAG, "[VidHide] Turbovio OK entry=$entry urls=${res.sources.size}")
+        return true
+    }
+    return false
+}
+
+private suspend fun tryKaoStreamwishTurbovio(
+    code: String,
+    source: String,
+    callback: (ExtractorLink) -> Unit
+): Boolean {
+    val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
+    for (entry in listOf("https://playnixes.com/e/$code", "https://streamwish.to/e/$code")) {
+        try {
+            val resp = app.get(entry, headers = mapOf("User-Agent" to ua), timeout = 15L)
+            val res = VidhighResolver.resolve(resp.url) ?: continue
+            res.sources.forEachIndexed { idx, u ->
+                callback(newExtractorLink("SeriesKao", "$source[StreamWish${if (idx == 0) "" else " Alt $idx"}]", u) {
+                    this.type = if (u.contains(".m3u8") || u.contains(".txt")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    this.referer = res.referer
+                    this.headers = mapOf(
+                        "User-Agent" to ua,
+                        "Referer" to res.referer,
+                        "Origin" to res.origin,
+                        "Accept" to "*/*",
+                    )
+                    this.quality = Qualities.Unknown.value
+                })
+            }
+            Log.d(KAO_TAG, "[SW] Turbovio OK entry=$entry final=${resp.url.take(100)} urls=${res.sources.size}")
+            return true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(KAO_TAG, "[SW] Turbovio fallo entry=$entry: ${e.message}")
+        }
+    }
+    return false
 }

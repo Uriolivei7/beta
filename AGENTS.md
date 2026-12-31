@@ -7400,3 +7400,39 @@ Huella `BUILD v53 cargado`; versiones **53** en `build.gradle.kts` + `plugins.js
 
 **Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v54 y abrir home/busqueda -> episodio Looney Tunes T1E4. Esperado: `safeAppGet - challenge HTTP 403, usando WebView` -> `WebView OK len=...` (o `HTTP 200` directo), y luego los 4 enlaces de v52/v53.
+
+## DanimadosProvider v20 - StreamWish y VidHide ahora son Turbovio (30 Dic 2026)
+
+**Reporte del usuario**: en Danimados solo sale Voe, mientras la web muestra mas enlaces (igual que Sololatino).
+
+**Verificado en vivo** (Phineas y Ferb 5x20, `https://danimados.cc/episodios/phineas-y-ferb-5x20/`, `doo_player_ajax` post=32356):
+- 3 opciones: Voe -> `voe.sx/e/mbwhmhzpjq8b`; StreamWish -> `hglink.to/e/i1xjr02mzagi`; VidHide -> `minochinos.com/embed/xws0svm8q16j`.
+- StreamWish: `hglink.to/e/i1xjr02mzagi` -> `playnixes.com/e/i1xjr02mzagi` (302) -> `filesunny-play.com/zaew` -> `/api/stream/tracking?c=<AES-CBC(slug, host)>` -> `x-tracking` -> `s11.riverstonebusinessworks.shop/.../master.txt` (Turbovio, identico a SoloLatino v53).
+- VidHide: `minochinos.com/embed/xws0svm8q16j` sirve la pagina `__PRV_AH` con `vidhigh-embed.com`/`vidhigh-player.com`/`vidhigh-stream.com` -> mismo SPA Turbovio.
+- `danimados.cc` responde 200 incluso desde la IP baneada en `sololatino.net` (Error 1006); Danimados **no usa embed69**.
+
+**Fix v20**:
+1. `VidhighResolver.kt` copiado de SoloLatinoProvider (TAG `Danimados`).
+2. `tryStreamwishTurbovioDanimados(code)` corre antes del parseo/WebView en la rama StreamWish y emite `Danimados [StreamWish]`.
+3. `tryVidhighDanimados(url)` corre antes del unpack de `links{hls}` en la rama VidHide (incluye `minochinos.com` -> `vidhigh-player.com/{code}`), emitiendo `Danimados [VidHide]`; si falla, conserva el flujo anterior.
+4. Huella `BUILD v20 cargado`; versiones **20** en `build.gradle.kts` + `plugins.json`; `fileSize` 20000 pendiente.
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :DanimadosProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v20 y abrir Phineas y Ferb 5x20. Esperado: `[SW] Turbovio OK entry=... final=https://filesunny-play.com/...`, `[VidHide] Turbovio OK ...` y enlaces `Danimados [VOE]` + `Danimados [StreamWish]` + `Danimados [VidHide]`.
+
+## SerieskaoProvider v46 - StreamWish y VidHide via Turbovio (30 Dic 2026)
+
+**Pedido del usuario**: aplicar a SeriesKao el mismo fix de Danimados v20 / SoloLatino v52-v53 para cubrir los mismos servidores.
+
+**Arquitectura verificada**: SeriesKao resuelve `/embed69`, `/vidurl/` y fuentes externas a `loadKaoSourceExtractor`, que conserva espejos VidHide (`fixHostsLinksPreservingVidHide`) y mapea `hglink.to` -> `streamwish.to`. Los dos hosts que quedaban sin links son exactamente los nuevos Turbovio:
+- StreamWish (`hglink.to/e/{code}` -> `playnixes.com/e/{code}` -> 302 `filesunny-play.com/{slug}` -> `/api/stream/tracking?c=...` -> `x-tracking`).
+- VidHide (`minochinos.com`/`vidhigh-*`, pagina `__PRV_AH` -> `vidhigh-player.com/{code}`).
+
+**Fix v46**:
+1. `VidhighResolver.kt` copiado de SoloLatinoProvider (TAG `SeriesKao`).
+2. `tryKaoStreamwishTurbovio(code, source, callback)` corre antes del parseo/WebView en la rama `streamwish` y emite `$source[StreamWish]`.
+3. `tryKaoVidhigh(url, source, callback)` corre antes de `tryVidHideProExtraction` en la rama VidHide (incluye espejos -> `vidhigh-player.com/{code}`), emitiendo `$source[VidHide]`; si falla conserva el flujo anterior.
+4. Huella `BUILD v46 cargado`; versiones **46** en `build.gradle.kts` + `plugins.json`; `fileSize` 87345 pendiente.
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :SerieskaoProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v46 y probar un episodio con StreamWish/VidHide (Chapulin o Tit?n). Esperado: `[SW] Turbovio OK entry=... final=https://filesunny-play.com/...` y `[VidHide] Turbovio OK ...` con enlaces `[StreamWish]` y `[VidHide]`.

@@ -366,9 +366,13 @@ class DanimadosProvider : MainAPI() {
                     }
 
                     videoUrl.contains("callistanise.com") || videoUrl.contains("minochinos.com") ||
-                        videoUrl.contains("vidhidepro") || videoUrl.contains("vidhide") -> {
-                        Log.d("Danimados", "loadLinks VidHide -> unpack links{hls}")
-                        tryVidHideProExtractDanimados(videoUrl, data, subtitleCallback, callback)
+                        videoUrl.contains("vidhidepro") || videoUrl.contains("vidhide") ||
+                        videoUrl.contains("vidhigh-") -> {
+                        val turbovioOk = tryVidhighDanimados(videoUrl, callback)
+                        if (turbovioOk) true else {
+                            Log.d("Danimados", "loadLinks VidHide -> unpack links{hls}")
+                            tryVidHideProExtractDanimados(videoUrl, data, subtitleCallback, callback)
+                        }
                     }
 
                     videoUrl.contains("voe.") -> {
@@ -380,8 +384,12 @@ class DanimadosProvider : MainAPI() {
                         videoUrl.contains("streamwish") || videoUrl.contains("swdyu.com") ||
                         videoUrl.contains("cybervynx.com") || videoUrl.contains("dumbalag.com") ||
                         videoUrl.contains("awish.pro") -> {
-                        Log.d("Danimados", "loadLinks StreamWish -> parse + WebView")
-                        tryStreamwishDanimados(videoUrl, data, subtitleCallback, callback)
+                        val code = Regex("""/e/([^/?#]+)""").find(videoUrl)?.groupValues?.get(1)
+                        val turbovioOk = if (!code.isNullOrBlank()) tryStreamwishTurbovioDanimados(code, callback) else false
+                        if (turbovioOk) true else {
+                            Log.d("Danimados", "loadLinks StreamWish -> parse + WebView")
+                            tryStreamwishDanimados(videoUrl, data, subtitleCallback, callback)
+                        }
                     }
 
                     videoUrl.contains("ok.ru") -> {
