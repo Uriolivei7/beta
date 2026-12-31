@@ -4,7 +4,6 @@ import android.util.Base64
 import android.util.Log
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.cloudstream3.utils.AppUtils.tryParseJson
@@ -66,8 +65,6 @@ class SoloLatinoProvider : MainAPI() {
     override val hasChromecastSupport = true
     override val hasDownloadSupport = true
 
-    private val cloudflareKiller = CloudflareKiller()
-
     private val baseHeaders = mapOf(
         "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
@@ -91,17 +88,27 @@ class SoloLatinoProvider : MainAPI() {
         for (i in 0 until retries) {
             try {
                 Log.d("SoloLatino", "safeAppGet - Intento ${i + 1}/$retries para URL: $url")
-                val res = app.get(url, timeout = timeoutMs, headers = baseHeaders, interceptor = cloudflareKiller)
-                Log.d("SoloLatino", "safeAppGet - HTTP ${res.code} para URL: $url")
-                when {
-                    res.isSuccessful -> return res.text
-                    res.code == 429 -> {
-                        Log.w("SoloLatino", "safeAppGet - Rate limit 429, esperando 15s para: $url")
-                        delay(15000L)
-                        continue
-                    }
-                    else -> Log.w("SoloLatino", "safeAppGet - HTTP ${res.code} no exitoso para: $url")
+                val res = app.get(url, timeout = timeoutMs, headers = baseHeaders)
+                val body = res.text
+                Log.d("SoloLatino", "safeAppGet - HTTP ${res.code} len=${body.length} para URL: $url")
+                if (res.code == 200 && !isCfChallenge(body)) return body
+                if (res.code == 429) {
+                    Log.w("SoloLatino", "safeAppGet - Rate limit 429, esperando 15s para: $url")
+                    delay(15000L)
+                    continue
                 }
+                if (res.code == 403 || res.code == 503 || isCfChallenge(body)) {
+                    Log.w("SoloLatino", "safeAppGet - challenge HTTP ${res.code}, usando WebView para: $url")
+                    val ready = "(function(){var t=(document.title||'').toLowerCase();var h=document.documentElement.outerHTML;return !t.includes('just a moment')&&!t.includes('un momento')&&!h.includes('cf-challenge-running')&&h.length>2000;})()"
+                    val rendered = renderViaWebView(url, mainUrl, waitMs = 18000L, readyJs = ready)
+                    if (!rendered.isNullOrBlank() && !isCfChallenge(rendered)) {
+                        Log.d("SoloLatino", "safeAppGet - WebView OK len=${rendered.length} para: $url")
+                        return rendered
+                    }
+                    Log.w("SoloLatino", "safeAppGet - WebView no resolvio challenge para: $url")
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("SoloLatino", "safeAppGet - Error intento ${i + 1}: ${e.message}", e)
             }
@@ -932,6 +939,14 @@ private fun decryptAESLocal(encryptedBase64: String, aesKey: ByteArray): String?
     }
 }
 
+private fun isCfChallenge(html: String): Boolean {
+    val title = Regex("""<title[^>]*>([^<]*)</title>""", RegexOption.IGNORE_CASE)
+        .find(html)?.groupValues?.get(1)?.lowercase().orEmpty()
+    val challengeTitle = title.contains("just a moment") || title.contains("un momento") || title.contains("attention required")
+    val challengeBox = html.contains("cf-challenge-running") || html.contains("challenge-error-text") || html.contains("cf_chl_opt")
+    return challengeTitle && (challengeBox || html.length < 15000)
+}
+
 private const val SW_READY_JS = "h.includes('.m3u8')||h.includes('jwplayer')"
 private const val DUMP_JS = "(function(){try{NativeBridge.onHtml(document.documentElement.outerHTML);}catch(e){NativeBridge.onHtml('ERR:'+e);}})()"
 
@@ -1013,7 +1028,7 @@ private suspend fun renderViaWebView(pageUrl: String, referer: String?, waitMs: 
                 }
 
                 override fun onReceivedError(view: WebView?, errorCode: Int, description: String?, failingUrl: String?) {
-                    if (!deferred.isCompleted) deferred.complete(null)
+                    Log.w("SoloLatino", "[WebView] recurso fallo $errorCode ${failingUrl?.take(80)}")
                 }
             }
             if (!referer.isNullOrBlank()) webView.loadUrl(pageUrl, mapOf("Referer" to referer))

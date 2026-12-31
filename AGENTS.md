@@ -7387,3 +7387,16 @@ Huella `BUILD v53 cargado`; versiones **53** en `build.gradle.kts` + `plugins.js
 
 **Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v53 y abrir Looney Tunes T1E4. Esperado: `[SW] Turbovio OK entry=... final=https://filesunny-play.com/... urls=1` y enlace `LATINO[StreamWish]` sin esperar WebView.
+
+## SoloLatinoProvider v54 - quitar CloudflareKiller que colgaba home/search (30 Dic 2026)
+
+**Log del dispositivo (v53)**: `safeAppGet` invoca `CloudflareKiller`, que lanza `WebViewResolver` y bloquea ~60 s por intento (`CloudflareKiller.intercept(CloudflareKiller.kt:53)` -> `runBlocking`), sin respetar `timeout=20L`. Tras 3 intentos CloudStream mata la carga con `Timed out waiting for 120000 ms`, asi que **nunca se llega a `loadLinks`**.
+
+**Fix v54**:
+1. Eliminado `interceptor = cloudflareKiller` de `safeAppGet` (mismo criterio que AnimeonsenProvider v7): sin blocker sincrono.
+2. `safeAppGet` detecta challenge (`isCfChallenge`: titulo 'Just a moment'/'Un momento' + marcador real, sin falso positivo del script `challenge-platform`) y usa nuestro `renderViaWebView(url, mainUrl, waitMs=18000L, readyJs=...)` con timeout acotado; si resuelve, devuelve el HTML renderizado.
+3. `onReceivedError` del WebView ya no cancela por recursos secundarios (patron SeriesKao v41).
+4. `CancellationException` se relanza; huella `BUILD v54 cargado`; versiones **54** en `build.gradle.kts` + `plugins.json`; `fileSize` pendiente (60000).
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v54 y abrir home/busqueda -> episodio Looney Tunes T1E4. Esperado: `safeAppGet - challenge HTTP 403, usando WebView` -> `WebView OK len=...` (o `HTTP 200` directo), y luego los 4 enlaces de v52/v53.
