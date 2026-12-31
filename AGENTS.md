@@ -7510,3 +7510,19 @@ Danimados v22 / SeriesKao v47 / SoloLatino v55
 
 **Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :DanimadosProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v23 y abrir Tit?n Sim-Bi?nico E1. Esperado `loadLinks VidHide: https://morencius.com/embed/q3ttpzk7huxt` -> `[VH-Pro] ...` -> enlaces `Danimados - VidHidePro - hlsX`, ademas de `Danimados [StreamWish]`.
+
+## LacartoonsProvider v35 - Scooby-Doo: preservar espejos VidHide + extractores (31 Dic 2026)
+
+**Pedido del usuario**: 'en la serie nueva Scooby Doo me sale enlaces no encontrados', concretamente `https://www.lacartoons.com/serie/359` (*Que hay de nuevo, Scooby-Doo?*).
+
+**Verificado en vivo**:
+- `/serie/359`: 42 episodios, todos con `https://cubeembed.rpmvid.com/#<hash>`. La cadena v30-v34 (resolve -> AES-CBC -> tracking -> `x-tracking`) **si funciona** desde PC con UA Chrome/OkHttp/ExoPlayer: 5 episodios probados (`f6f9a`, `zvziy`, `b9bvl`, `qmqcb`, `636js`) devuelven 2 HLS cada uno (`hls` + `hls_alt`, master 200 con `Referer: https://turboembed.com/`). Si en el dispositivo sigue dando 0, hace falta el log `LACartoonsProvider` + `Cubeembed` para ver si `resolve`/`tracking` falla por IP de esa red.
+- `/serie/360` (*Shaggy y Scooby-Doo detectives*) y otros Scooby usan `https://dhtpre.com/embed/oahoix68gjkh` (VidHide). `fixHostsLinks` reescribia `dhtpre.com`/`mivalyo.com`/`dinisglows.com` a `vidhidepro.com` (caido) y no habia extractor VidHide registrado -> `no extractor matched`.
+
+**Fix v35**:
+1. `fixHostsLinks` ya NO reescribe `dhtpre.com`, `mivalyo.com`, `dinisglows.com` (conserva el espejo, mismo criterio que SoloLatino v40 / Danimados v23).
+2. `LacartoonsVidHide.kt` (port de `NinjaVidHide.kt`): unpack Dean Edwards + `links{hls2,hls3,hls4}` + probe; registradas 7 subclases para `dhtpre.com`, `morencius.com`, `minochinos.com`, `callistanise.com`, `mivalyo.com`, `dinisglows.com`, `vidhigh-player.com`.
+3. Huella `BUILD v35 cargado`; versiones **35** en `build.gradle.kts` + `plugins.json`; `fileSize` 15000 pendiente.
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :LacartoonsProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v35 y probar `/serie/359` (debe emitir 2 HLS via Cubeembed) y `/serie/360` (VidHide via `LACartoonsVidHide`). Si `/serie/359` sigue en 0, pegar las lineas `LACartoonsProvider` y `Cubeembed` desde `loadLinks called` hasta `loadLinks returning`.
