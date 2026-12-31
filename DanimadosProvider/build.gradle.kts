@@ -1,4 +1,4 @@
-version = 20
+version = 22
 
 cloudstream {
     description = "Series animadas y caricaturas en Español Latino"

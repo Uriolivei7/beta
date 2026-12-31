@@ -1459,7 +1459,11 @@ suspend fun loadSourceNameExtractor(
             }
         }
         domain.contains("vidhigh-") -> {
-            val res = VidhighResolver.resolve(url)
+            val finalUrl = try {
+                app.get(url, headers = mapOf("User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"),
+                    timeout = 15L).url
+            } catch (_: Exception) { url }
+            val res = VidhighResolver.resolve(finalUrl)
             if (res == null) {
                 false
             } else {

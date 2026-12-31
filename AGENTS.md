@@ -7436,3 +7436,28 @@ Huella `BUILD v53 cargado`; versiones **53** en `build.gradle.kts` + `plugins.js
 
 **Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :SerieskaoProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v46 y probar un episodio con StreamWish/VidHide (Chapulin o Tit?n). Esperado: `[SW] Turbovio OK entry=... final=https://filesunny-play.com/...` y `[VidHide] Turbovio OK ...` con enlaces `[StreamWish]` y `[VidHide]`.
+
+## DanimadosProvider v21 - Byse con huella estable (30 Dic 2026)
+
+**Log del dispositivo (v20)**: `loadLinks Byse: https://bysedikamoum.com/e/qwfbe9c7anny` -> `attest ... confidence=0.5` -> `decrypted len=983` -> `edge.edt3qntp.com/hls2/02/12777/5u2v4ctqwuwp_x/master.m3u8` = **preview de 1 minuto** (mismo asset `5u2v4ctqwuwp_x` que Retrotve Superman). `[SW] Turbovio OK ... final=https://filesunny-play.com/j0m6` si emitio bien. VidHide `minochinos.com/embed/8zfm960a1d5u` -> `sin x-tracking http=204 host=vidhigh-player.com` y sin link.
+
+**Fix v21**: copiado `ByseExtractor.kt` de RetrotveProvider v82 (`STABLE_HASH`, `attributes=emptyMap()`, `sec-ch-ua*`, retagueado a `Danimados`), que en ese mismo asset `5u2v4ctqwuwp_x` paso de `confidence=0.5` / 759555 B / 60 s a `confidence=0.55` / 979121331 B / pelicula completa.
+
+**VidHide `8zfm960a1d5u` verificado en origen (no es bug del provider)**: `vidhigh-player.com/api/stream?s=8zfm960a1d5u` -> **404 `{"message":"This video is unavailable.","status":{"state":"not_found"}}`**; los 3 hosts `vidhigh-*` devuelven 204 sin `x-tracking` y `minochinos.com` da 522. El video VidHide de ese episodio esta borrado en origen, asi que omitirlo es correcto.
+
+**VOE**: `voe.sx/e/yjwpfxm34qzj` da 404 tambien en la web (confirmado por el usuario).
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. Versiones **21** en `build.gradle.kts` + `plugins.json`; huella `BUILD v21 cargado`; `fileSize` 20000 pendiente. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :DanimadosProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v21 y repetir The Looney Tunes Show. Esperado: `[Byse] attest ok ... confidence=0.55` y `Danimados - Byse - 1080p` reproduciendo el episodio completo (no 1 min), ademas de `Danimados [StreamWish]`.
+
+## Turbovio VidHide: seguir redirects 301/302 antes de resolver (30 Dic 2026)
+Danimados v22 / SeriesKao v47 / SoloLatino v55
+
+**Reporte del usuario**: en la web si reproduce VidHide `minochinos.com/embed/8zfm960a1d5u`, pero el plugin no emitia enlace.
+
+**Causa raiz verificada (CDP + HTTP plano)**: `minochinos.com/embed/8zfm960a1d5u` redirige **301 -> callistanise.com/embed/8zfm960a1d5u -> 302 -> vidhigh-player.com/1jLxCbQWHWk** (el slug CAMBIA). Nuestro `VidhighResolver` cifraba el slug original `8zfm960a1d5u` contra `vidhigh-player.com` -> 204 sin `x-tracking`, y `/api/stream?s=8zfm960a1d5u` daba 404 not_found. Con el slug final `1jLxCbQWHWk` si devuelve `x-tracking` -> `s5.crystalfieldpartners.sbs/.../5r3h5/master.txt` (200, mismo video que StreamWish filesunny-play.com/j0m6).
+
+**Fix**: en `tryVidhighDanimados`, `tryKaoVidhigh` y la rama `vidhigh-` de SoloLatino se hace `app.get(entry)` primero y se pasa `resp.url` (URL final tras redirects) a `VidhighResolver.resolve()`.
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores** en los 3 modulos. Versiones Danimados **22**, SeriesKao **47**, SoloLatino **55** en `build.gradle.kts` + `plugins.json`; `fileSize` pendiente. **No compilado con Gradle por regla del repo.**
+**Pendiente en dispositivo**: instalar y repetir The Looney Tunes Show (Danimados) / un episodio VidHide (SeriesKao). Esperado `[VidHide] Turbovio OK ...` y enlace `Danimados [VidHide]` / `SeriesKao ...[VidHide]`.

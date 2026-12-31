@@ -1443,8 +1443,15 @@ private suspend fun tryKaoVidhigh(
     if (host in kaoVidHideMirrorHosts || host.contains("vidhigh-")) {
         candidates.add("https://vidhigh-player.com/$code")
     }
+    val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
     for (entry in candidates) {
-        val res = VidhighResolver.resolve(entry) ?: continue
+        val finalUrl = try {
+            app.get(entry, headers = mapOf("User-Agent" to ua), timeout = 15L).url
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            entry
+        }
+        val res = VidhighResolver.resolve(finalUrl) ?: continue
         res.sources.forEachIndexed { idx, u ->
             callback(newExtractorLink("SeriesKao", "$source[VidHide${if (idx == 0) "" else " Alt $idx"}]", u) {
                 this.type = if (u.contains(".m3u8") || u.contains(".txt")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
