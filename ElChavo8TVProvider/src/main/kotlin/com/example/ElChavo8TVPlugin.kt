@@ -15,6 +15,7 @@ class ElChavo8TVPlugin : Plugin() {
 
     override fun load(context: Context) {
         Log.d(TAG, "ElChavo8TVPlugin load() llamado con context: ${context.packageName}")
+        Log.i(TAG, "BUILD v8 cargado - Byse v82 huella estable + embed_frame_url")
         ElChavo8TVProvider.pluginContext = context
         registerMainAPI(ElChavo8TVProvider())
         Log.d(TAG, "ElChavo8TVProvider.pluginContext seteado")

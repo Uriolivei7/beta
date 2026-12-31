@@ -7541,3 +7541,22 @@ Danimados v22 / SeriesKao v47 / SoloLatino v55
 
 **Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores** en ambos. Versiones SoloLatino **56** y Mhdflix **27** en `build.gradle.kts` + `plugins.json`; huellas `BUILD v56`/`BUILD v27`; `fileSize` pendiente (60000 / 65000). **No compilado con Gradle por regla del repo.**
 **Pendiente en dispositivo**: instalar y probar (1) Scooby-Doo Misterios S.A T1E1 -> `LATINO[StreamWish]` desde `filesunny-play.com`/`todayfiles-play.com`; (2) Mhdflix 69882 -> `[Voe]` ademas de VidHide (log `[Voe] POST solucion -> code=200 gate=false`).
+
+## ElChavo8TVProvider v8 - Byse huella estable + gateway embed_frame_url (31 Dic 2026)
+
+**Pedido del usuario**: en `https://elchavodel8tv.com/el-chapulin-colorado-temporada-5-1976/` antes habia 2 enlaces (Byse + MP4), ahora solo reproduce el MP4; revisar si se puede recuperar el primero (Byse).
+
+**Verificado en vivo**:
+- `Servidor1ChespTV` (1397 entradas) da para epId=547 `https://pokemonlaserielatino.com/e/sfcvjcsl5svf/1976X01_...` (antes `bysedikamoum.com/e/...`).
+- Esa URL devuelve 4697 B `<title>Byse</title>` (gateway Vite nuevo, **sin** `<title>Byse Frontend</title>`), por lo que `emitByse` retornaba false en la primera comprobacion.
+- `GET https://pokemonlaserielatino.com/api/videos/sfcvjcsl5svf/embed/details` -> 200 JSON con `embed_frame_url: https://ahetxy.org/74mba/sfcvjcsl5svf`.
+- `ahetxy.org/74mba/sfcvjcsl5svf` tambien sirve el frontend nuevo `<title>Byse</title>` (4697 B), y `/api/videos/access/challenge` da **403 nginx**; Chromium real (CDP) carga `embed/details` y no emite mas peticiones de playback sin interaccion. Es un **backend Byse nuevo** incompatible con el protocolo v82 (attest ECDSA + PoW + AES-GCM) desde HTTP plano.
+- Ademas `ElChavo8TVProvider/ByseExtractor.kt` estaba en la version antigua con `randomHash()` (6 usos), que daba `confidence=0.5` / preview de 60 s incluso cuando el hub si servia Byse Frontend.
+
+**Fix v8**:
+1. Copiado `ByseExtractor.kt` v82 de RetrotveProvider (`STABLE_HASH`, `attributes=emptyMap()`, `sec-ch-ua*`, retagueado a `ElChavo8TV`) para hubs con Byse Frontend.
+2. `emitByse`: si el embed no trae `Byse Frontend`, consulta `/api/videos/<code>/embed/details`, sigue `embed_frame_url` y vuelve a comprobar `Byse Frontend` antes de extraer; si el frame usa el frontend nuevo, loguea el motivo y retorna false (deja el MP4 sin romper).
+3. Huella `BUILD v8 cargado`; versiones **8** en `build.gradle.kts` + `plugins.json`; `fileSize` 23877 pendiente.
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :ElChavo8TVProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v8 y probar Chapulin T5E1; si el gateway `ahetxy.org` sigue con el frontend nuevo, el enlace Byse no se podra resolver por HTTP plano y el MP4 sigue siendo la unica fuente reproducible (no es bug del provider).
