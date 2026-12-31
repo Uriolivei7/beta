@@ -7,7 +7,7 @@ import android.content.Context
 @CloudstreamPlugin
 class DanimadosPlugin: Plugin() {
     override fun load(context: Context) {
-        android.util.Log.i("Danimados", "BUILD v22 cargado - Byse huella estable + VidHide sigue redirect 301/302")
+        android.util.Log.i("Danimados", "BUILD v23 cargado - Filelions/morencius incluido en rama VidHide")
         DanimadosProvider.pluginContext = context
         registerMainAPI(DanimadosProvider())
     }

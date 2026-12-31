@@ -1330,7 +1330,8 @@ suspend fun extractKaoEmbed69(
                 }
                 val knownHosts = listOf(
                     "dood", "do7go", "vidhide", "morencius", "minochinos", "mivalyo", "dinisglows", "dhtpre",
-                    "streamwish", "hglink", "swdyu", "cybervynx", "dumbalag", "awish"
+                    "streamwish", "hglink", "swdyu", "cybervynx", "dumbalag", "awish",
+                    "vidhigh", "filesunny", "playnixes", "uqload"
                 )
                 return candidates.mapNotNull { raw ->
                     val url = if (raw.startsWith("//")) "https:$raw" else raw

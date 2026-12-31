@@ -340,7 +340,11 @@ class DanimadosProvider : MainAPI() {
             if (videoUrl.isNullOrBlank()) continue
 
             val embedLabel = when {
-                videoUrl.contains("callistanise.com") || videoUrl.contains("minochinos.com") -> "VidHide"
+                videoUrl.contains("callistanise.com") || videoUrl.contains("minochinos.com") ||
+                    videoUrl.contains("morencius.com") || videoUrl.contains("mivalyo.com") ||
+                    videoUrl.contains("dinisglows.com") || videoUrl.contains("dhtpre.com") ||
+                    videoUrl.contains("vidhidepro") || videoUrl.contains("vidhide") ||
+                    videoUrl.contains("vidhigh-") -> "VidHide"
                 videoUrl.contains("cubeembed") -> "CubeEmbed"
                 videoUrl.contains("turbovid") -> "TurboVid"
                 videoUrl.contains("waaw") -> "WaaW"
@@ -366,9 +370,13 @@ class DanimadosProvider : MainAPI() {
                     }
 
                     videoUrl.contains("callistanise.com") || videoUrl.contains("minochinos.com") ||
+                        videoUrl.contains("morencius.com") || videoUrl.contains("mivalyo.com") ||
+                        videoUrl.contains("dinisglows.com") || videoUrl.contains("dhtpre.com") ||
                         videoUrl.contains("vidhidepro") || videoUrl.contains("vidhide") ||
                         videoUrl.contains("vidhigh-") -> {
-                        val turbovioOk = tryVidhighDanimados(videoUrl, callback)
+                        val isTurbovioCandidate = videoUrl.contains("vidhigh-") ||
+                            videoUrl.contains("minochinos.com") || videoUrl.contains("callistanise.com")
+                        val turbovioOk = if (isTurbovioCandidate) tryVidhighDanimados(videoUrl, callback) else false
                         if (turbovioOk) true else {
                             Log.d("Danimados", "loadLinks VidHide -> unpack links{hls}")
                             tryVidHideProExtractDanimados(videoUrl, data, subtitleCallback, callback)

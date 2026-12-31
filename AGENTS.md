@@ -7479,3 +7479,34 @@ Danimados v22 / SeriesKao v47 / SoloLatino v55
 
 **Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :SerieskaoProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v48 y repetir Looney Tunes S1E4. Esperado `FIN emitidos=5`: `LATINO[Voe]`, `LATINO[Voe (MP4)]`, `LATINO[VidHide]`, `LATINO[StreamWish]`, `LATINO[Uqload]`.
+
+## Tit?n Sim-Bi?nico (`sym-bionic-titan` / `tt1709198-1x01`) y SeriesKao v49 (30 Dic 2026)
+
+**Verificado en vivo en ambos sitios** (Tit?n Sim-Bi?nico E1):
+- Danimados (`/episodios/sym-bionic-titan-1x1/`, post=11586, 3 opciones):
+  1. Filelions -> `https://morencius.com/embed/q3ttpzk7huxt` (200, 15584 B, packer Dean Edwards `var links={hls2,hls3,hls4}` -> resuelto por `tryVidHideProExtractDanimados`).
+  2. StreamWish -> `https://streamwish.to/e/s32nmgjfbskw` -> `playnixes.com` 302 -> `todayfiles-play.com/36mrk5s2atd` -> `x-tracking` -> 2 HLS (`s2.redwoodbridgeanalytics.space/.../master.txt` y `hls_alt`).
+  3. Waaw -> `https://waaw.to/f/6ZIVZdTSixtP` (sin extractor CS3).
+- SeriesKao (`/vidurl/tt1709198-1x01/`): usa **otra variante del player Embed69**, de 15045 B, **sin `dataLink`** y con `playServerVast` + `<li data-url>`:
+  1. `dood` -> `https://doodstream.com/e/cd59qp9nvlpf` (301 -> `my3cloud.com/e/cd59qp9nvlpf`)
+  2. `filesunny` -> `https://streamwish.to/e/s32nmgjfbskw` (mismo que Danimados)
+  3. `vidhigh` -> `https://vidhigh-player.com/q3ttpzk7huxt` (mismo code que Filelions de Danimados)
+  4. `1fichier` -> descarga, no reproducible
+
+**Causa del fallo en SeriesKao v48**: `loadLinks` solo buscaba `dataLink` (variante nueva, como Looney Tunes 58862 B); al no haberlo abria WebView 12 s esperando `dataLink` y caia a `loadExtractor directo` -> 0 links. Ademas `findPlayerServerUrls` no incluia `vidhigh`/`filesunny` en `knownHosts`.
+
+**Fix v49**: si `rawMatch==null` y el HTML trae `playServerVast`/`data-url=`, se extraen los servidores estaticos y se pasan a `loadKaoSourceExtractor` (mismo pipeline de v48); se anaden `vidhigh`, `filesunny`, `playnixes`, `uqload` a ambos `knownHosts`. Danimados v22 ya cubre Filelions + StreamWish sin cambios.
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. Versiones SeriesKao **49** en `build.gradle.kts` + `plugins.json`; huella `BUILD v49 cargado`; `fileSize` 87345 pendiente. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :SerieskaoProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v49 y abrir Tit?n Sim-Bi?nico E1 en SeriesKao y Danimados. Esperado en SeriesKao `[VidHide] Turbovio OK` / `[SW] Turbovio OK` / DoodStream, y en Danimados `[VH-Pro]` (packer Filelions) + `[SW] Turbovio OK`.
+
+## DanimadosProvider v23 - Filelions/morencius incluido en rama VidHide (30 Dic 2026)
+
+**Reporte del usuario**: en Tit?n Sim-Bi?nico E1 solo salia StreamWish, no Filelions (`morencius.com/embed/q3ttpzk7huxt`).
+
+**Causa**: la condicion de la rama VidHide en `loadLinks` solo incluia `callistanise.com`, `minochinos.com`, `vidhidepro`, `vidhide`, `vidhigh-`; `morencius.com` (y `mivalyo`, `dinisglows`, `dhtpre`) caian a `loadExtractor` -> 0 links, aunque `tryVidHideProExtractDanimados` ya resuelve su packer `var links={hls2,hls3,hls4}`.
+
+**Fix v23**: anadidos `morencius.com`, `mivalyo.com`, `dinisglows.com`, `dhtpre.com` a `embedLabel` y a la rama VidHide. `tryVidhighDanimados` solo se intenta para `vidhigh-*`/`minochinos`/`callistanise` (evita espera innecesaria en el packer clasico de `morencius`). Versiones **23** en `build.gradle.kts` + `plugins.json`; huella `BUILD v23 cargado`; `fileSize` 20000 pendiente.
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :DanimadosProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v23 y abrir Tit?n Sim-Bi?nico E1. Esperado `loadLinks VidHide: https://morencius.com/embed/q3ttpzk7huxt` -> `[VH-Pro] ...` -> enlaces `Danimados - VidHidePro - hlsX`, ademas de `Danimados [StreamWish]`.
