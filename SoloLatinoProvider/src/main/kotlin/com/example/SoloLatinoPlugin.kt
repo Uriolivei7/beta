@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.MainAPI
 @CloudstreamPlugin
 class SoloLatinoPlugin : Plugin() {
     override fun load(context: Context) {
+        android.util.Log.i("SoloLatino", "BUILD v53 cargado - StreamWish via Turbovio (playnixes/filesunny) sin WebView")
         SoloLatinoProvider.pluginContext = context
         registerMainAPI(SoloLatinoProvider())
         registerExtractorAPI(VoeExtractor())

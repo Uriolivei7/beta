@@ -40,8 +40,6 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-// X-SL-Render del sitio: SHA-256(token + ":" + minuto + ":sololatino_render_shield_2026")[:16]
-// minuto = (now + _slOff)/60000, donde _slOff = Date del servidor - reloj local (_slSD).
 private fun slRender(token: String, offsetMs: Long): String {
     val minute = (System.currentTimeMillis() + offsetMs) / 60000L
     val input = "$token:$minute:sololatino_render_shield_2026".toByteArray(Charsets.UTF_8)
@@ -1413,6 +1411,13 @@ suspend fun loadSourceNameExtractor(
             }
         }
         domain.contains("streamwish") -> {
+            val code = Regex("""/e/([^/?#]+)""").find(url)?.groupValues?.get(1)
+            val turbovioOk = if (!code.isNullOrBlank()) {
+                tryStreamwishTurbovio(code, source, callback)
+            } else false
+            if (turbovioOk) {
+                true
+            } else {
             loadExtractor(url, referer, subtitleCallback) { link -> emitWrapped(link) }
             if (count == 0) {
                 Log.d("SoloLatino", "[SW] extractor 0 links, probando WebView: $url")
@@ -1435,6 +1440,33 @@ suspend fun loadSourceNameExtractor(
                 }
                 if (count == 0) Log.w("SoloLatino", "[SW] WebView sin links: $url")
             }
+            true
+            }
+        }
+        domain.contains("vidhigh-") -> {
+            val res = VidhighResolver.resolve(url)
+            if (res == null) {
+                false
+            } else {
+                res.sources.forEachIndexed { idx, u ->
+                    count++
+                    callback(newExtractorLink("SoloLatino", "$source[VidHigh${if (idx == 0) "" else " Alt $idx"}]", u) {
+                        this.type = if (u.contains(".m3u8") || u.contains(".txt")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                        this.referer = res.referer
+                        this.headers = mapOf(
+                            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+                            "Referer" to res.referer,
+                            "Origin" to res.origin,
+                            "Accept" to "*/*",
+                        )
+                        this.quality = Qualities.Unknown.value
+                    })
+                }
+                true
+            }
+        }
+        domain.contains("uqload.") -> {
+            count += tryUqloadSl(url, source, callback)
             true
         }
         else -> false
@@ -1800,6 +1832,75 @@ private suspend fun tryVoeExtraction(
     } catch (e: Exception) {
         Log.e("SoloLatino", "[Voe] error: ${e.message}")
         false
+    }
+}
+
+private suspend fun tryStreamwishTurbovio(
+    code: String,
+    source: String,
+    callback: (ExtractorLink) -> Unit
+): Boolean {
+    val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
+    val candidates = listOf(
+        "https://playnixes.com/e/$code",
+        "https://streamwish.to/e/$code",
+        "https://hglink.to/e/$code",
+    )
+    for (entry in candidates) {
+        try {
+            val resp = app.get(entry, headers = mapOf("User-Agent" to ua), timeout = 15L)
+            val finalUrl = resp.url
+            val res = VidhighResolver.resolve(finalUrl) ?: continue
+            res.sources.forEachIndexed { idx, u ->
+                callback(newExtractorLink("SoloLatino", "$source[StreamWish${if (idx == 0) "" else " Alt $idx"}]", u) {
+                    this.type = if (u.contains(".m3u8") || u.contains(".txt")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    this.referer = res.referer
+                    this.headers = mapOf(
+                        "User-Agent" to ua,
+                        "Referer" to res.referer,
+                        "Origin" to res.origin,
+                        "Accept" to "*/*",
+                    )
+                    this.quality = Qualities.Unknown.value
+                })
+            }
+            Log.d("SoloLatino", "[SW] Turbovio OK entry=$entry final=${finalUrl.take(100)} urls=${res.sources.size}")
+            return true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w("SoloLatino", "[SW] Turbovio fallo entry=$entry: ${e.message}")
+        }
+    }
+    return false
+}
+
+private suspend fun tryUqloadSl(
+    url: String,
+    source: String,
+    callback: (ExtractorLink) -> Unit
+): Int {
+    val host = runCatching { java.net.URL(url).host }.getOrDefault("uqload.vc")
+    val origin = "https://$host/"
+    val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
+    return try {
+        val html = app.get(url, headers = mapOf("User-Agent" to ua, "Referer" to "https://embed69.org/"), timeout = 15L).text
+        val unpacked = unpackPackedJS(html) ?: html
+        val urls = Regex("""https?://[^"'\s\\]+\.(?:m3u8|mp4)[^"'\s\\]*""")
+            .findAll(unpacked).map { it.value }.distinct().toList()
+        for (u in urls) {
+            callback(newExtractorLink("SoloLatino", "$source[Uqload]", u) {
+                this.type = if (u.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                this.referer = origin
+                this.headers = mapOf("User-Agent" to ua, "Referer" to origin)
+                this.quality = Qualities.Unknown.value
+            })
+        }
+        Log.d("SoloLatino", "[Uqload] host=$host unpacked=${unpacked != html} urls=${urls.size}")
+        urls.size
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        Log.w("SoloLatino", "[Uqload] fallo: ${e.message}")
+        0
     }
 }
 

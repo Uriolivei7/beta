@@ -24,7 +24,7 @@ class RepelisHdProvider : MainAPI() {
     override var lang = "mx"
     override val hasMainPage = true
     override val hasDownloadSupport = false
-    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Cartoon)
 
     private val tag = "RepelisHD"
     private val apiOrigin = "https://playlatinsrc.co"

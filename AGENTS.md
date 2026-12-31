@@ -7350,3 +7350,40 @@ Con el Referer correcto, el master `https://vimeos.zip/hls2/pg/.../master.m3u8?.
 
 **Estado**: compilación Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :RepelisHdProvider:make --console=plain -q`.
 **Pendiente en dispositivo**: instalar v6, abrir Loki y reproducir un episodio de T2. Esperado: `load SERIE 'Loki' tt=tt9140554 mediaId=71825 temporadas=2 episodios=12`, `loadLinks tt=tt9140554 s=2 e=1 ... sources>=1` y reproducción.
+
+## SoloLatinoProvider v52 - nuevos servidores dentro de embed69 (30 Dic 2026)
+
+**Pedido del usuario**: revisar 'nuevos enlaces, pero aun dentro de embed69', usando *El Show de los Looney Tunes* T1E4.
+
+**Verificado en vivo** (`https://embed69.org/f/tt1726839-1x04`, 200, 65587 B):
+- Sigue usando `LINK_CHALLENGE = 7bb5c2fbcbfe263649860412c664aee3` + `LINK_SALT = 6d07665b9850a0db` (AES-256-CBC con `SHA-256(challenge+salt)[:32]`, iv = primeros 16 B del base64); `dataLink` trae **4 servidores LAT** (antes 3):
+  1. `vidhigh` -> `https://vidhigh-player.com/1jLxCbQWHWk` (**host nuevo**)
+  2. `voe` -> `https://voe.sx/e/ni9jj8hqvhtv`
+  3. `streamwish` -> `https://hglink.to/e/4zrmkzbl244o`
+  4. `uqload` -> `https://uqload.vc/embed-didnu59zqwzo.html` (**servidor nuevo**)
+- `vidhigh-player.com/1jLxCbQWHWk` es un SPA Turbovio con **la misma cripto AES de Lacartoons v29** (`KEYBASE=1d54a1d5...`, `IVBASE=1f5101f5...`, salt=hostname, `GET /api/stream/tracking?c=<hex>&transport=body` -> header `x-tracking` -> decrypt -> `stream.hls` = `https://s5.crystalfieldpartners.sbs/qximzhrr/play/5r3h5/master.txt`). Master, variante y segmento `.woff2` (fMP4 2.7 MB, `styp iso6`) responden **200** con `Referer: https://vidhigh-player.com/`.
+- `uqload.vc` sirve XUpload con packer Dean Edwards (m3u8 `hls2`), y `uqload.com/embed-...` redirige al mismo `.vc`; CS3 solo cubre `.com/.co/.bz/.cx/.xyz` -> sin extractor para `.vc`.
+
+**Fix v52**:
+1. `VidhighResolver.kt` (nuevo): puerto del resolvedor Turbovio de Lacartoons v29 para hosts `vidhigh-*` (`/api/stream/tracking?c=...&transport=body` + `x-tracking`).
+2. `loadSourceNameExtractor`: rama `domain.contains("vidhigh-")` que emite `$source[VidHigh]` (y `[VidHigh Alt N]` si `hls_alt`), con `source = "SoloLatino"` y headers Chrome/146 + Referer/Origin del host.
+3. `tryUqloadSl()`: rama `domain.contains("uqload.")` que desempaqueta `unpackPackedJS` y emite `$source[Uqload]` con `Referer` del host (sin reescribir `.vc` a `.com`, porque el propio `.com` redirige a `.vc`).
+4. Huella `BUILD v52 cargado`; versiones **52** en `build.gradle.kts` + `plugins.json`; `fileSize` pendiente (sigue 60000).
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v52 y abrir Looney Tunes T1E4. Esperado: `embed69 - AES key derivada, decrypting 4 links`, `VidhighResolver src host=...`, `[Uqload] host=uqload.vc ... urls=1`, y enlaces `LATINO[VidHigh]` + `LATINO[Uqload]` ademas de Voe/StreamWish.
+
+## SoloLatinoProvider v53 - StreamWish resuelto via Turbovio sin WebView (30 Dic 2026)
+
+**Reporte del usuario**: aunque `embed69` descifra 4 enlaces, StreamWish no aparece (solo Voe; a veces MhdflixUqload y Voe de otro provider).
+
+**Verificado en vivo** (`https://hglink.to/e/4zrmkzbl244o`, mismo code que `streamwish.to/e/...`):
+- HTTP plano devuelve **452 B** `<title>Loading...</title>` con `/main.js?v=1.1.9` (ofuscado); `loadExtractor` y `SoloStreamWish.parseHtml` no hallan m3u8.
+- Captura CDP (Chromium real): `main.js` redirige por JS a `https://playnixes.com/e/4zrmkzbl244o`, que responde **302** a `https://filesunny-play.com/j0m6`.
+- `filesunny-play.com` usa **exactamente la misma cripto Turbovio de Lacartoons v29 / VidhighResolver**: `GET /api/stream/tracking?c=<AES-CBC(slug, host)>` -> 204 con header `x-tracking` -> decrypt -> `stream.hls = https://s10.goldenridgecreativepartners.site/fpir5a6cxuvgyq/j5pawhyi/play/5r3h5/master.txt` (200, mismo `5r3h5` que vidhigh-player.com).
+
+**Fix v53**: `tryStreamwishTurbovio(code, source, callback)` se ejecuta **antes** del `loadExtractor`/WebView en la rama `domain.contains("streamwish")`: pide `playnixes.com/e/{code}` (con redirect a filesunny-play.com), resuelve con `VidhighResolver` y emite `$source[StreamWish]` con headers Chrome/146 + Referer/Origin del host final. Si falla, conserva el flujo anterior (loadExtractor + WebView).
+Huella `BUILD v53 cargado`; versiones **53** en `build.gradle.kts` + `plugins.json`; `fileSize` pendiente (60000).
+
+**Estado**: compilacion Kotlin aislada (jvm-target 11): **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\gradlew.bat :SoloLatinoProvider:make --console=plain -q`.
+**Pendiente en dispositivo**: instalar v53 y abrir Looney Tunes T1E4. Esperado: `[SW] Turbovio OK entry=... final=https://filesunny-play.com/... urls=1` y enlace `LATINO[StreamWish]` sin esperar WebView.
