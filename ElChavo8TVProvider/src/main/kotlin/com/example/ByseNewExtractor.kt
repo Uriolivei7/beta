@@ -74,11 +74,47 @@ class ByseNewExtractor {
                 .filter { it.startsWith("http") }
                 .distinct()
             urls.forEachIndexed { idx, u ->
+                val sec = masterSeconds(u)
+                if (sec != null && sec < 180) {
+                    Log.d(TAG, "[ByseNew] preview de ${sec}s omitido (CDN devuelve corte parcial): $source")
+                    return@forEachIndexed
+                }
                 val lbl = if (idx == 0) source.label else listOfNotNull(source.label, "alt$idx").joinToString(" ")
                 out.add(ByseSource(u, lbl, subs))
             }
         }
         return out
+    }
+
+    private fun masterSeconds(url: String): Int? {
+        return try {
+            fun fetch(u: String): String {
+                val req = Request.Builder().url(u)
+                    .header("User-Agent", CHROME_UA)
+                    .header("Referer", "https://ahetxy.org/")
+                    .header("Origin", "https://ahetxy.org")
+                    .build()
+                client.newCall(req).execute().use {
+                    if (!it.isSuccessful) return ""
+                    return it.body?.string().orEmpty()
+                }
+            }
+            fun seconds(text: String): Float =
+                Regex("#EXTINF:([0-9.]+)").findAll(text).mapNotNull { it.groupValues[1].toFloatOrNull() }.sum()
+            val master = fetch(url)
+            if (master.isBlank()) return null
+            var total = seconds(master)
+            if (total < 180f && master.contains("#EXT-X-STREAM-INF")) {
+                val ref = master.lines().map { it.trim() }.firstOrNull {
+                    it.isNotEmpty() && !it.startsWith("#")
+                } ?: return total.toInt()
+                val variant = java.net.URI(url).resolve(ref).toString()
+                total = seconds(fetch(variant))
+            }
+            total.toInt()
+        } catch (e: Exception) {
+            null
+        }
     }
 
     private fun ensureSession(origin: String, code: String, embedParent: String, embedOrigin: String): CachedSession {
@@ -92,12 +128,12 @@ class ByseNewExtractor {
     }
 
     private fun createSession(origin: String, code: String, embedParent: String, embedOrigin: String): CachedSession {
+        
         val ch = parseJson<NewChallenge>(
             postRaw(
                 "$origin/api/videos/access/challenge",
-                apiHeaders(originHeader = origin) + ("Referer" to "$origin/"),
+                mapOf("Content-Type" to "text/plain; charset=utf-8", "Referer" to "$origin/"),
                 "{}",
-                "text/plain; charset=utf-8",
             )
         )
         val keyPair = KeyPairGenerator.getInstance("EC").apply {
@@ -133,9 +169,8 @@ class ByseNewExtractor {
         val attest = parseJson<NewAttestResponse>(
             postRaw(
                 "$origin/api/videos/access/attest",
-                apiHeaders(originHeader = origin) + ("Referer" to "$origin/"),
+                mapOf("Content-Type" to "application/json; charset=utf-8", "Referer" to "$origin/"),
                 attestBody.toJson(),
-                "application/json; charset=utf-8",
             )
         )
         Log.d(TAG, "[ByseNew] attest ok confidence=${attest.confidence} viewer=${attest.viewerId}")
