@@ -272,13 +272,16 @@ class ByseNewExtractor {
     private var authProfile = 0
 
     private fun postAuth(url: String, body: String, contentType: String, origin: String): String {
+        val browser = apiHeaders(originHeader = origin) + ("Referer" to "$origin/")
         val candidates = listOf(
             mapOf("Content-Type" to contentType, "Referer" to "$origin/"),
-            apiHeaders(originHeader = origin) + ("Referer" to "$origin/"),
+            browser - "User-Agent",
+            browser,
         )
         var lastCode = 0
         var lastText = ""
-        for (idx in listOf(authProfile, 1 - authProfile)) {
+        val order = listOf(authProfile) + (candidates.indices).filter { it != authProfile }
+        for (idx in order) {
             val (code, text) = postRawAllow(url, candidates[idx], body, contentType)
             if (code == 200) {
                 authProfile = idx
