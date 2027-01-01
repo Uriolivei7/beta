@@ -374,8 +374,13 @@ class ElChavo8TVProvider : MainAPI() {
             val hub = runCatching { "https://${java.net.URI(embedUrl).host}" }.getOrNull()
             val frameUrl = if (code != null && hub != null) {
                 try {
-                    val det = app.get("$hub/api/videos/$code/embed/details",
-                        headers = browserHeaders + ("Referer" to pageUrl), timeout = 15L).text
+                    val resp = app.get("$hub/api/videos/$code/embed/details",
+                        headers = browserHeaders + ("Referer" to pageUrl), timeout = 15L)
+                    val det = resp.text
+                    if (resp.code != 200 || det.contains("video record missing") || det.contains("video not found")) {
+                        Log.d(TAG, "[Byse] video no encontrado en origen (HTTP ${resp.code} code=$code), omitido")
+                        return false
+                    }
                     Regex(""""embed_frame_url"\s*:\s*"([^"]+)"""").find(det)?.groupValues?.get(1)
                         ?.replace("\\/", "/")
                 } catch (e: Exception) {

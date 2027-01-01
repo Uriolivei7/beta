@@ -8,7 +8,7 @@ import android.util.Log
 @CloudstreamPlugin
 class AnizonePlugin: Plugin() {
     override fun load(context: Context) {
-        Log.i("AniZone", "BUILD v13 cargado - headers Livewire + retry 419 (port Aniyomi)")
+        Log.i("AniZone", "BUILD v14 cargado - dominio anizone.st + ASS VTT")
         registerMainAPI(AnizoneProvider())
     }
 }

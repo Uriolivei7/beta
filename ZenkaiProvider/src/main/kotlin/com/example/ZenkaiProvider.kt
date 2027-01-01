@@ -740,11 +740,58 @@ class ZenkaiProvider : MainAPI() {
                     setAcceptThirdPartyCookies(wv, true)
                 }
             }
-            wv.webChromeClient = WebChromeClient()
+            val seenSubHosts = HashSet<String>()
+            var lastFinishedUrl = ""
+            var lastFinishedAt = 0L
+            wv.webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(msg: android.webkit.ConsoleMessage?): Boolean {
+                    runCatching {
+                        Log.d(TAG, "WV console ${msg?.messageLevel()} ${msg?.message()?.take(160)}")
+                    }
+                    return true
+                }
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    if (newProgress == 25 || newProgress == 50 || newProgress == 75 || newProgress == 100) {
+                        Log.d(TAG, "WV progress $newProgress url=${view?.url?.take(100)}")
+                    }
+                }
+            }
             wv.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
-                    Log.d(TAG, "WV page finished url=${pageUrl?.take(100)}")
+                    val now = System.currentTimeMillis()
+                    val u = pageUrl.orEmpty()
+                    Log.d(TAG, "WV page finished url=${u.take(110)} prevMs=${if (u == lastFinishedUrl) now - lastFinishedAt else -1}")
+                    if (u == lastFinishedUrl && now - lastFinishedAt < 600L) {
+                        Log.w(TAG, "WV bucle re-challenge detectado (${now - lastFinishedAt}ms), abortando")
+                        if (deferred.isActive) deferred.complete(null)
+                    }
+                    lastFinishedUrl = u
+                    lastFinishedAt = now
+                }
+
+                override fun onReceivedError(
+                    view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    Log.w(TAG, "WV resource error code=${error?.errorCode} desc=${error?.description} url=${request?.url.toString().take(140)}")
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?, request: android.webkit.WebResourceRequest?, response: android.webkit.WebResourceResponse?
+                ) {
+                    super.onReceivedHttpError(view, request, response)
+                    Log.w(TAG, "WV http error ${response?.statusCode} url=${request?.url.toString().take(140)}")
+                }
+
+                override fun shouldInterceptRequest(
+                    view: WebView?, request: android.webkit.WebResourceRequest?
+                ): android.webkit.WebResourceResponse? {
+                    val host = runCatching { request?.url?.host }.getOrNull()
+                    if (host != null && (host.contains("cloudflare") || host.contains("zenkai")) && seenSubHosts.add(host)) {
+                        Log.d(TAG, "WV subresource host=$host path=${request?.url?.path?.take(90)}")
+                    }
+                    return super.shouldInterceptRequest(view, request)
                 }
             }
             val label = android.widget.TextView(activity).apply {
@@ -777,24 +824,29 @@ class ZenkaiProvider : MainAPI() {
                 txt:(document.body?document.body.innerText:'').slice(0,140)})"""
             val poller = CoroutineScope(Dispatchers.Main).launch {
                 var ticks = 0
-                while (deferred.isActive && ticks < 38) {
+                while (deferred.isActive && ticks < 22) {
                     delay(2000L)
                     ticks++
+                    if (ticks <= 3 || ticks % 3 == 0) Log.d(TAG, "WV poll tick=$ticks")
                     runCatching {
                         wv.evaluateJavascript(diagJs) { raw ->
+                            if (raw.isNullOrBlank() || raw == "null") {
+                                Log.d(TAG, "WV diag tick=$ticks sin respuesta JS")
+                                return@evaluateJavascript
+                            }
                             val d = runCatching { JSONObject(raw) }.getOrNull() ?: return@evaluateJavascript
                             val t = d.optString("ticket")
                             if (t.isNotBlank()) {
                                 saveWatchCookie()
                                 if (deferred.isActive) deferred.complete(t)
-                            } else if (ticks % 3 == 0) {
+                            } else if (ticks <= 3 || ticks % 3 == 0) {
                                 Log.d(TAG, "WV diag len=${d.optInt("len")} widget=${d.optBoolean("widget")} frames=${d.optJSONArray("frames")} txt=${d.optString("txt").replace("\n", " ")}")
                             }
                         }
                     }
                 }
             }
-            val result = withTimeoutOrNull(78_000L) { deferred.await() }
+            val result = withTimeoutOrNull(45_000L) { deferred.await() }
             poller.cancel()
             runCatching { dialog.dismiss() }
             runCatching {
