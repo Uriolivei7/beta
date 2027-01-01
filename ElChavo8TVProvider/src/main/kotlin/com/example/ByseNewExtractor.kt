@@ -269,19 +269,24 @@ class ByseNewExtractor {
         }
     }
     
+    private var authProfile = 0
+
     private fun postAuth(url: String, body: String, contentType: String, origin: String): String {
         val candidates = listOf(
-            apiHeaders(originHeader = origin) + ("Referer" to "$origin/"),
             mapOf("Content-Type" to contentType, "Referer" to "$origin/"),
+            apiHeaders(originHeader = origin) + ("Referer" to "$origin/"),
         )
         var lastCode = 0
         var lastText = ""
-        for (headers in candidates) {
-            val (code, text) = postRawAllow(url, headers, body, contentType)
-            if (code == 200) return text
+        for (idx in listOf(authProfile, 1 - authProfile)) {
+            val (code, text) = postRawAllow(url, candidates[idx], body, contentType)
+            if (code == 200) {
+                authProfile = idx
+                return text
+            }
             lastCode = code
             lastText = text
-            Log.d(TAG, "[ByseNew] auth HTTP $code en ${url.substringAfter("/api/")} (reintentando con otro perfil)")
+            Log.d(TAG, "[ByseNew] auth perfil=$idx HTTP $code en ${url.substringAfter("/api/")} (reintentando con otro perfil)")
         }
         throw Exception("ByseNew POST $lastCode for $url: ${lastText.take(160)}")
     }
