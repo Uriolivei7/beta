@@ -6,7 +6,6 @@ import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import android.util.Log
-import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -22,19 +21,17 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.Jsoup
-import org.jsoup.nodes.Element
-import org.jsoup.select.Elements
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.X509EncodedKeySpec
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import javax.crypto.Cipher
@@ -61,6 +58,13 @@ class ZenkaiProvider : MainAPI() {
         private const val STREAMS_INFO_PREFIX = "zk-streams-v2|"
 
         var pluginContext: Context? = null
+
+        private val slugById = ConcurrentHashMap<Int, String>()
+        private val titleById = ConcurrentHashMap<Int, String>()
+        private val posterById = ConcurrentHashMap<Int, String>()
+        private val aidByPoster = ConcurrentHashMap<String, Int>()
+        private val slugByPoster = ConcurrentHashMap<String, String>()
+        private val slugByTitle = ConcurrentHashMap<String, String>()
 
         private val turnstileLock = Any()
         private val httpClient = OkHttpClient.Builder()
@@ -109,45 +113,88 @@ class ZenkaiProvider : MainAPI() {
     )
 
     // ------------------------------------------------------------------
-    // Catálogo: APIs públicas de zenkai.live (sin challenge)
+    // Catálogo: HTML real (slugs correctos) + RSC (anilistId y metadatos)
     // ------------------------------------------------------------------
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         if (page > 1) return newHomePageResponse(emptyList(), false)
-        val doc = app.get(mainUrl, headers = browserHeaders, timeout = 30L).text
-        val sections = parseRscSections(doc)
-        if (sections.isNotEmpty()) {
-            return newHomePageResponse(sections.map { (title, items) ->
-                HomePageList(title, items.map { it.toCard() }, isHorizontalImages = true)
-            }, hasNext = false)
+        val resp = try {
+            app.get(mainUrl, headers = browserHeaders, timeout = 30L)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w(TAG, "getMainPage HTTP fallo: ${e.message}")
+            return newHomePageResponse(emptyList(), false)
         }
+        val html = resp.text
+        Log.d(TAG, "getMainPage HTTP ${resp.code} len=${html.length}")
+        indexRscItems(html)
 
-        val d = Jsoup.parse(doc, mainUrl)
-        val rows = ArrayList<HomePageList>()
-        for (h2 in d.select("h2")) {
-            val title = h2.text().trim().ifBlank { continue }
-            val cards = ArrayList<SearchResponse>()
-            var sib = h2.nextElementSibling()
-            var hops = 0
-            while (sib != null && hops < 4 && cards.isEmpty()) {
-                for (a in sib.select("a[href*=/anime/]")) {
-                    val href = a.attr("abs:href")
-                    val slug = href.substringAfter("/anime/").substringBefore("/").substringBefore("?")
-                    if (slug.isBlank()) continue
-                    val img = a.selectFirst("img")
-                    val poster = img?.attr("abs:src") ?: img?.attr("abs:data-src")
-                    val t = img?.attr("alt")?.ifBlank { a.text() } ?: a.text()
-                    if (t.isBlank()) continue
-                    cards.add(newAnimeSearchResponse(t, "$mainUrl/anime/$slug", TvType.Anime) {
-                        this.posterUrl = poster
-                    })
-                }
-                sib = sib.nextElementSibling()
-                hops++
-            }
-            if (cards.isNotEmpty()) rows.add(HomePageList(title, cards.distinctBy { it.url }, true))
+        val doc = Jsoup.parse(html, mainUrl)
+        val htmlRows = parseHtmlSections(doc)
+        Log.d(TAG, "getMainPage filas HTML=${htmlRows.size} tarjetas=${htmlRows.sumOf { it.second.size }}")
+
+        val rscSections = parseRscSections(html)
+        val names = htmlRows.map { it.first }.toHashSet()
+        for ((title, items) in rscSections) {
+            if (names.contains(title)) continue
+            val cards = items.mapNotNull { it.toCard() }
+            if (cards.isNotEmpty()) htmlRows.add(title to cards)
         }
-        return newHomePageResponse(rows, false)
+        Log.d(TAG, "getMainPage FIN filas=${htmlRows.size} tarjetas=${htmlRows.sumOf { it.second.size }}")
+        return newHomePageResponse(htmlRows.map { (title, cards) ->
+            HomePageList(title, cards, isHorizontalImages = true)
+        }, hasNext = false)
+    }
+
+    private fun parseHtmlSections(doc: org.jsoup.nodes.Document): MutableList<Pair<String, List<SearchResponse>>> {
+        val rows = ArrayList<Pair<String, List<SearchResponse>>>()
+        var section = "Tendencias"
+        val bucket = LinkedHashMap<String, MutableList<SearchResponse>>()
+        fun getOrPut(name: String) = bucket.getOrPut(name) { ArrayList() }
+
+        for (el in doc.select("h2, a[href*=/anime/]")) {
+            if (el.tagName() == "h2") {
+                section = el.text().trim().ifBlank { section }
+                getOrPut(section)
+                continue
+            }
+            val a = el
+            val href = a.attr("href")
+            val slug = href.substringAfter("/anime/").substringBefore("?").trimEnd('/')
+            if (slug.isBlank() || slug == "banner" || slug == "cover") continue
+            val img = a.selectFirst("img")
+            val poster = img?.attr("abs:src")?.ifBlank { img.attr("abs:data-src") }
+            val title = img?.attr("alt")?.ifBlank { a.text() } ?: a.text()
+            if (title.isBlank()) continue
+            val pf = poster.fileName()
+            val aid = aidByPoster[pf]
+            if (aid != null) {
+                slugById[aid] = slug
+                titleById[aid] = title
+                posterById[aid] = poster.orEmpty()
+            }
+            if (pf.isNotBlank()) slugByPoster[pf] = slug
+            slugByTitle[title.trim().lowercase()] = slug
+            val url = if (aid != null) "$mainUrl/anime/$aid" else "$mainUrl/anime/$slug"
+            getOrPut(section).add(newAnimeSearchResponse(title, url, TvType.Anime) {
+                this.posterUrl = poster
+            })
+        }
+        for ((k, v) in bucket) if (v.isNotEmpty()) rows.add(k to v.distinctBy { it.url })
+        return rows
+    }
+
+    private fun indexRscItems(html: String) {
+        val u = html.replace("\\\"", "\"")
+        val pat = Regex("\"anilistId\":(\\d+)[\\s\\S]{0,1400}?\"title\":\"([^\"]+)\"[\\s\\S]{0,600}?\"poster\":\"([^\"]+)\"")
+        for (m in pat.findAll(u)) {
+            val aid = m.groupValues[1].toIntOrNull() ?: continue
+            val title = m.groupValues[2]
+            val poster = m.groupValues[3]
+            titleById.putIfAbsent(aid, title)
+            posterById.putIfAbsent(aid, poster)
+            aidByPoster.putIfAbsent(poster.fileName(), aid)
+        }
     }
 
     private fun parseRscSections(html: String): List<Pair<String, List<JSONObject>>> {
@@ -194,52 +241,63 @@ class ZenkaiProvider : MainAPI() {
         return null
     }
 
-    private fun JSONObject.toCard(): SearchResponse {
-        val title = optString("title").ifBlank { optString("secondaryTitle") }
+    private fun String?.fileName(): String =
+        this?.substringAfterLast('/')?.substringBefore('?').orEmpty()
+
+    private fun JSONObject.toCard(section: String = ""): SearchResponse? {
+        val aid = optInt("anilistId").takeIf { it > 0 } ?: return null
+        val title = optString("title").ifBlank { optString("secondaryTitle") }.ifBlank { return null }
+        val poster = optString("poster").ifBlank { optString("cover") }
         val slug = optString("urlTitle")
-        val type = when (optString("format").uppercase()) {
-            "MOVIE" -> TvType.AnimeMovie
-            "OVA", "ONA", "SPECIAL" -> TvType.OVA
+        titleById.putIfAbsent(aid, title)
+        posterById.putIfAbsent(aid, poster)
+        if (poster.isNotBlank()) aidByPoster.putIfAbsent(poster.fileName(), aid)
+        if (slug.isNotBlank()) slugByTitle.putIfAbsent(title.trim().lowercase(), slug)
+        val type = when {
+            optString("format").uppercase() == "MOVIE" || section.contains("Película", true) -> TvType.AnimeMovie
+            optString("format").uppercase() in setOf("OVA", "ONA", "SPECIAL") -> TvType.OVA
             else -> TvType.Anime
         }
-        return newAnimeSearchResponse(title, "$mainUrl/anime/$slug", type) {
-            this.posterUrl = optString("poster").ifBlank { optString("cover") }
+        return newAnimeSearchResponse(title, "$mainUrl/anime/$aid", type) {
+            this.posterUrl = poster
             this.year = optInt("year").takeIf { it > 0 }
             this.score = optInt("score").takeIf { it > 0 }?.let { Score.from10(it / 10.0) }
         }
     }
 
     override suspend fun search(query: String): List<SearchResponse>? {
-        val out = ArrayList<SearchResponse>()
-        for (page in 1..2) {
-            val resp = getJson("$mainUrl/api/search?q=${Uri.encode(query)}&page=$page") ?: break
-            val items = resp.optJSONArray("items") ?: break
-            for (i in 0 until items.length()) {
-                runCatching { items.getJSONObject(i).toCard() }.getOrNull()?.let { out.add(it) }
-            }
-            if (resp.optBoolean("hasNextPage") != true || items.length() == 0) break
+
+        val html = try {
+            app.get("$mainUrl/browse?search=${Uri.encode(query)}", headers = browserHeaders, timeout = 30L).text
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w(TAG, "search '$query' HTML fallo: ${e.message}")
+            return super.search(query)
         }
-        Log.d(TAG, "search '$query' -> ${out.size}")
+        indexRscItems(html)
+        val doc = Jsoup.parse(html, mainUrl)
+        val rows = parseHtmlSections(doc)
+        val out = ArrayList<SearchResponse>()
+        for ((_, cards) in rows) out.addAll(cards)
+        if (out.isEmpty()) {
+            for ((title, items) in parseRscSections(html)) {
+                for (it in items) it.toCard(title)?.let { c -> out.add(c) }
+            }
+        }
+        Log.d(TAG, "search '$query' -> ${out.distinctBy { it.url }.size}")
         return out.distinctBy { it.url }
     }
 
+    // ------------------------------------------------------------------
+    // load: siempre por anilistId (nunca depende del slug roto de la API)
+    // ------------------------------------------------------------------
+
     override suspend fun load(url: String): LoadResponse? {
         Log.d(TAG, "load $url")
-        val html = try {
-            app.get(url, headers = browserHeaders, timeout = 45L).text
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            Log.w(TAG, "load HTML fallo: ${e.message}")
-            return null
-        }
-        val unescaped = html.replace("\\\"", "\"")
-        val aid = Regex("\"seriesAnilistId\":(\\d+)").find(unescaped)?.groupValues?.get(1)?.toIntOrNull()
-            ?: Regex("\"initialSeasonNumber\"[^}]{0,200}\"id\":\"(\\d+)\"").find(unescaped)?.groupValues?.get(1)?.toIntOrNull()
-        if (aid == null) {
+        val aid = resolveAnilistId(url) ?: run {
             Log.w(TAG, "load: sin anilistId")
             return null
         }
-        val urlTitle = url.trimEnd('/').substringAfterLast('/')
         val detail = getJson("$mainUrl/api/anime/detail?animeId=$aid&locale=es") ?: return null
         val title = detail.optString("title").ifBlank { detail.optString("secondaryTitle") }.ifBlank { return null }
         val poster = detail.optString("poster").ifBlank { detail.optString("cover") }
@@ -247,6 +305,8 @@ class ZenkaiProvider : MainAPI() {
         val plot = detail.optString("overview")
         val year = detail.optInt("year").takeIf { it > 0 }
         val score = detail.optInt("score").takeIf { it > 0 }?.let { Score.from10(it / 10.0) }
+        titleById[aid] = title
+        if (poster.isNotBlank()) posterById[aid] = poster
 
         val seasonNums = ArrayList<Int>()
         val seasonsArr = detail.optJSONArray("playableSeasons")
@@ -261,7 +321,7 @@ class ZenkaiProvider : MainAPI() {
             }
         }
         if (seasonNums.isEmpty()) seasonNums.add(detail.optInt("initialSeasonNumber").takeIf { it > 0 } ?: 1)
-        Log.d(TAG, "load $aid '$title' temporadas=$seasonNums")
+        Log.d(TAG, "load aid=$aid '$title' temporadas=$seasonNums")
 
         val seasonResults = seasonNums.take(15).amap { sn ->
             val sj = getJson("$mainUrl/api/anime/season?animeId=$aid&season=$sn&locale=es")
@@ -276,7 +336,7 @@ class ZenkaiProvider : MainAPI() {
                 val streamEp = ep.optInt("streamEpisodeNumber").takeIf { it > 0 } ?: epNum
                 val epTitle = ep.optString("title").ifBlank { "Episodio $epNum" }
                 val thumb = ep.optString("thumbnailHd").ifBlank { ep.optString("thumbnail") }
-                val data = """{"aid":$aid,"n":$epNum,"e":$streamEp,"u":"$urlTitle"}"""
+                val data = """{"aid":$aid,"n":$epNum,"e":$streamEp}"""
                 episodes.add(newEpisode(data) {
                     this.name = epTitle
                     this.season = sn
@@ -287,10 +347,10 @@ class ZenkaiProvider : MainAPI() {
             }
         }
         episodes.sortBy { (it.season ?: 0) * 100000 + (it.episode ?: 0) }
-        Log.d(TAG, "load $aid episodios=${episodes.size}")
+        Log.d(TAG, "load aid=$aid episodios=${episodes.size}")
 
         if (detail.optString("format").uppercase() == "MOVIE") {
-            val data = """{"aid":$aid,"n":1,"e":1,"u":"$urlTitle"}"""
+            val data = """{"aid":$aid,"n":1,"e":1}"""
             return newMovieLoadResponse(title, url, TvType.AnimeMovie, data) {
                 this.posterUrl = poster
                 this.backgroundPosterUrl = backdrop
@@ -305,6 +365,22 @@ class ZenkaiProvider : MainAPI() {
             this.plot = plot
             this.year = year
             this.score = score
+        }
+    }
+
+    private suspend fun resolveAnilistId(url: String): Int? {
+
+        Regex("/anime/(\\d+)$").find(url.trimEnd('/'))?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+        val slug = url.trimEnd('/').substringAfterLast('/')
+        slugById.entries.firstOrNull { it.value == slug }?.key?.let { return it }
+        return try {
+            val html = app.get(url, headers = browserHeaders, timeout = 30L).text.replace("\\\"", "\"")
+            Regex("\"seriesAnilistId\":(\\d+)").find(html)?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("\"anilistId\":(\\d+)").find(html)?.groupValues?.get(1)?.toIntOrNull()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w(TAG, "resolveAnilistId fallo: ${e.message}")
+            null
         }
     }
 
@@ -324,7 +400,7 @@ class ZenkaiProvider : MainAPI() {
     }
 
     // ------------------------------------------------------------------
-    // loadLinks: Turnstile (1 toque) -> ticket -> ECDH/HKDF/AES-GCM -> HLS
+    // loadLinks: slug real -> Turnstile (1 toque/sesión) -> ECDH -> HLS
     // ------------------------------------------------------------------
 
     override suspend fun loadLinks(
@@ -337,12 +413,12 @@ class ZenkaiProvider : MainAPI() {
         val aid = info.optInt("aid").takeIf { it > 0 } ?: return false
         val epNum = info.optInt("n").takeIf { it > 0 } ?: 1
         val streamEp = info.optInt("e").takeIf { it > 0 } ?: epNum
-        val urlTitle = info.optString("u").ifBlank { return false }
         val cid = "anime:$aid"
-        val returnTo = "/watch/$urlTitle/$epNum"
-        Log.d(TAG, "loadLinks aid=$aid ep=$epNum streamEp=$streamEp")
+        val slug = resolveRealSlug(aid)
+        val returnTo = if (slug != null) "/watch/$slug/$epNum" else "/watch/one-piece-ruqphwd/1"
+        Log.d(TAG, "loadLinks aid=$aid ep=$epNum streamEp=$streamEp slug=$slug")
 
-        var payload = fetchStreamsWithSession(aid, streamEp, cid, returnTo, allowTurnstile = true)
+        val payload = fetchStreamsWithSession(aid, streamEp, cid, returnTo)
         if (payload == null) {
             Log.w(TAG, "loadLinks sin streams")
             return false
@@ -381,17 +457,57 @@ class ZenkaiProvider : MainAPI() {
         return emitted > 0
     }
 
+    private suspend fun resolveRealSlug(aid: Int): String? {
+        slugById[aid]?.let { return it }
+        val detail = getJson("$mainUrl/api/anime/detail?animeId=$aid&locale=es")
+        val title = detail?.optString("title") ?: titleById[aid]
+        val poster = detail?.optString("poster").orEmpty().ifBlank { posterById[aid].orEmpty() }
+        val query = title ?: return null
+        val html = try {
+            app.get("$mainUrl/browse?search=${Uri.encode(query)}", headers = browserHeaders, timeout = 30L).text
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w(TAG, "resolveRealSlug browse fallo: ${e.message}")
+            return null
+        }
+        indexRscItems(html)
+        val doc = Jsoup.parse(html, mainUrl)
+        val pf = poster.fileName()
+        for (a in doc.select("a[href*=/anime/]")) {
+            val slug = a.attr("href").substringAfter("/anime/").substringBefore("?").trimEnd('/')
+            if (slug.isBlank() || slug == "banner" || slug == "cover") continue
+            val img = a.selectFirst("img")
+            val imgPf = (img?.attr("abs:src") ?: img?.attr("abs:data-src")).fileName()
+            val cardTitle = img?.attr("alt")?.ifBlank { a.text() } ?: a.text()
+            if (pf.isNotBlank() && imgPf == pf) {
+                slugById[aid] = slug
+                Log.d(TAG, "resolveRealSlug aid=$aid por póster -> $slug")
+                return slug
+            }
+            if (slugByTitle[query.trim().lowercase()] == slug) {
+                slugById[aid] = slug
+                Log.d(TAG, "resolveRealSlug aid=$aid por título -> $slug")
+                return slug
+            }
+            if (cardTitle.trim().equals(query.trim(), ignoreCase = true)) {
+                slugById[aid] = slug
+                return slug
+            }
+        }
+        Log.w(TAG, "resolveRealSlug aid=$aid sin coincidencia (title=$query)")
+        return null
+    }
+
     private suspend fun fetchStreamsWithSession(
         aid: Int,
         streamEp: Int,
         cid: String,
         returnTo: String,
-        allowTurnstile: Boolean,
     ): JSONObject? {
         var attempt = 0
         while (attempt < 2) {
             var sess = obtainSession(cid, null)
-            if (sess == null && allowTurnstile) {
+            if (sess == null) {
                 val ticket = ensureTicket(returnTo)
                 if (ticket != null) sess = obtainSession(cid, ticket)
             }
@@ -508,6 +624,7 @@ class ZenkaiProvider : MainAPI() {
         }
     }
 
+    /** Debe ejecutarse FUERA de synchronized(sessionLock). */
     private suspend fun ensureTicket(returnTo: String): String? {
         val now = System.currentTimeMillis()
         cachedTicket?.takeIf { now - cachedTicketAt < 90_000L }?.let { return it }
@@ -590,7 +707,7 @@ class ZenkaiProvider : MainAPI() {
             val wv = WebView(activity).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-
+                // UA nativo del WebView: Turnstile rechaza UA Windows con client hints Android
                 setBackgroundColor(0xFF0B0B0F.toInt())
             }
             wv.webViewClient = object : WebViewClient() {

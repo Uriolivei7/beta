@@ -10,7 +10,7 @@ private const val TAG = "ZenkaiPlugin"
 @CloudstreamPlugin
 class ZenkaiPlugin : Plugin() {
     override fun load(context: Context) {
-        Log.i(TAG, "BUILD v2 cargado - cookie watch_access reutilizable entre animes")
+        Log.i(TAG, "BUILD v3 cargado - URL por anilistId + slug real del HTML")
         ZenkaiProvider.pluginContext = context
         registerMainAPI(ZenkaiProvider())
     }
