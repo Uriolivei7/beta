@@ -408,7 +408,8 @@ class ElChavo8TVProvider : MainAPI() {
                     for (sub in s.subtitles) subtitleCallback(sub)
                     val frameOrigin = "https://${java.net.URI(activeUrl).host}"
                     val isHls = s.url.contains(".m3u8", ignoreCase = true)
-                    callback(newExtractorLink(name, "Servidor 1 Byse", s.url, if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO) {
+                    val linkTitle = listOfNotNull("Servidor 1 Byse", s.label).joinToString(" - ")
+                    callback(newExtractorLink(name, linkTitle, s.url, if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO) {
                         this.referer = "$frameOrigin/"
                         this.headers = mapOf(
                             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",

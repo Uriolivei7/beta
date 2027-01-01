@@ -68,11 +68,17 @@ class ByseNewExtractor {
             if (!file.startsWith("http")) return@mapNotNull null
             SubtitleFile(track.label ?: track.language ?: "Subtitle", file)
         }.distinctBy { it.lang + it.url }
-        return data.sources.orEmpty().mapNotNull { source ->
-            val url = source.url ?: source.file ?: return@mapNotNull null
-            if (!url.startsWith("http")) return@mapNotNull null
-            ByseSource(url, source.label, subs)
+        val out = ArrayList<ByseSource>()
+        for (source in data.sources.orEmpty()) {
+            val urls = listOfNotNull(source.url, source.file, source.backupUrl, source.spareUrl)
+                .filter { it.startsWith("http") }
+                .distinct()
+            urls.forEachIndexed { idx, u ->
+                val lbl = if (idx == 0) source.label else listOfNotNull(source.label, "alt$idx").joinToString(" ")
+                out.add(ByseSource(u, lbl, subs))
+            }
         }
+        return out
     }
 
     private fun ensureSession(origin: String, code: String, embedParent: String, embedOrigin: String): CachedSession {
@@ -310,6 +316,17 @@ class ByseNewExtractor {
         mediaDevices = "aapp0vv0",
         pointerType = "fine,hover",
         extra = mapOf("vendor" to "Google Inc.", "appVersion" to CHROME_UA),
+        environment = NewEnvironment(
+            wd = "missing",
+            gl = 0,
+            pt = 0,
+            pf = "Win32",
+            ow = 1920,
+            oh = 1080,
+            av = true,
+            sc = true,
+            wk = NewWorkerEnv(ua = CHROME_UA, pf = "Win32"),
+        ),
     )
 
     // ================================ PoW =================================
@@ -458,6 +475,23 @@ class ByseNewExtractor {
         @JsonProperty("y") val y: String,
     )
 
+    class NewWorkerEnv(
+        @JsonProperty("ua") val ua: String,
+        @JsonProperty("pf") val pf: String,
+    )
+
+    class NewEnvironment(
+        @JsonProperty("wd") val wd: String,
+        @JsonProperty("gl") val gl: Int,
+        @JsonProperty("pt") val pt: Int,
+        @JsonProperty("pf") val pf: String,
+        @JsonProperty("ow") val ow: Int,
+        @JsonProperty("oh") val oh: Int,
+        @JsonProperty("av") val av: Boolean,
+        @JsonProperty("sc") val sc: Boolean,
+        @JsonProperty("wk") val wk: NewWorkerEnv,
+    )
+
     class NewClientFingerprint(
         @JsonProperty("user_agent") val userAgent: String,
         @JsonProperty("pixel_ratio") val pixelRatio: Int,
@@ -478,6 +512,7 @@ class ByseNewExtractor {
         @JsonProperty("media_devices") val mediaDevices: String,
         @JsonProperty("pointer_type") val pointerType: String,
         @JsonProperty("extra") val extra: Map<String, String>,
+        @JsonProperty("environment") val environment: NewEnvironment,
     )
 
     class NewChallenge(
@@ -542,6 +577,8 @@ class ByseNewExtractor {
     class NewVideoSource(
         @JsonProperty("url") val url: String? = null,
         @JsonProperty("file") val file: String? = null,
+        @JsonProperty("backup_url") val backupUrl: String? = null,
+        @JsonProperty("spare_url") val spareUrl: String? = null,
         @JsonProperty("label") val label: String? = null,
         @JsonProperty("mime_type") val mimeType: String? = null,
     )
