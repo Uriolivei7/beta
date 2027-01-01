@@ -128,13 +128,9 @@ class ByseNewExtractor {
     }
 
     private fun createSession(origin: String, code: String, embedParent: String, embedOrigin: String): CachedSession {
-        
+
         val ch = parseJson<NewChallenge>(
-            postRaw(
-                "$origin/api/videos/access/challenge",
-                mapOf("Content-Type" to "text/plain; charset=utf-8", "Referer" to "$origin/"),
-                "{}",
-            )
+            postAuth("$origin/api/videos/access/challenge", "{}", "text/plain; charset=utf-8", origin)
         )
         val keyPair = KeyPairGenerator.getInstance("EC").apply {
             initialize(ECGenParameterSpec("secp256r1"), SecureRandom())
@@ -167,11 +163,7 @@ class ByseNewExtractor {
             attributes = emptyMap(),
         )
         val attest = parseJson<NewAttestResponse>(
-            postRaw(
-                "$origin/api/videos/access/attest",
-                mapOf("Content-Type" to "application/json; charset=utf-8", "Referer" to "$origin/"),
-                attestBody.toJson(),
-            )
+            postAuth("$origin/api/videos/access/attest", attestBody.toJson(), "application/json; charset=utf-8", origin)
         )
         Log.d(TAG, "[ByseNew] attest ok confidence=${attest.confidence} viewer=${attest.viewerId}")
         val fp = NewFingerprint(attest.token, attest.viewerId, attest.deviceId, attest.confidence)
@@ -275,6 +267,23 @@ class ByseNewExtractor {
         client.newCall(builder.build()).execute().use {
             return it.code to it.body?.string().orEmpty()
         }
+    }
+    
+    private fun postAuth(url: String, body: String, contentType: String, origin: String): String {
+        val candidates = listOf(
+            apiHeaders(originHeader = origin) + ("Referer" to "$origin/"),
+            mapOf("Content-Type" to contentType, "Referer" to "$origin/"),
+        )
+        var lastCode = 0
+        var lastText = ""
+        for (headers in candidates) {
+            val (code, text) = postRawAllow(url, headers, body, contentType)
+            if (code == 200) return text
+            lastCode = code
+            lastText = text
+            Log.d(TAG, "[ByseNew] auth HTTP $code en ${url.substringAfter("/api/")} (reintentando con otro perfil)")
+        }
+        throw Exception("ByseNew POST $lastCode for $url: ${lastText.take(160)}")
     }
 
     private fun apiHeaders(extra: Map<String, String>? = null, originHeader: String = "https://ahetxy.org"): Map<String, String> = buildMap {
