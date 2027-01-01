@@ -1562,7 +1562,7 @@
   {
    "url": "https://raw.githubusercontent.com/Uriolivei7/beta/builds/ZenkaiProvider.cs3",
    "status": 1,
-   "version": 3,
+   "version": 4,
    "apiVersion": 1,
    "name": "Zenkai",
    "internalName": "ZenkaiProvider",

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.util.Base64
 import android.util.Log
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
@@ -624,7 +625,6 @@ class ZenkaiProvider : MainAPI() {
         }
     }
 
-    /** Debe ejecutarse FUERA de synchronized(sessionLock). */
     private suspend fun ensureTicket(returnTo: String): String? {
         val now = System.currentTimeMillis()
         cachedTicket?.takeIf { now - cachedTicketAt < 90_000L }?.let { return it }
@@ -634,6 +634,18 @@ class ZenkaiProvider : MainAPI() {
         }
         if (acquired != null) return acquired
 
+        if (watchCookie == null || now - watchCookieAt >= 30 * 60_000L) {
+            val prefs = runCatching {
+                pluginContext?.getSharedPreferences("zenkai_prefs", Context.MODE_PRIVATE)
+            }.getOrNull()
+            val saved = prefs?.getString("watch_cookie", null)
+            val savedAt = prefs?.getLong("watch_cookie_at", 0L) ?: 0L
+            if (!saved.isNullOrBlank() && now - savedAt < 30 * 60_000L) {
+                watchCookie = saved
+                watchCookieAt = savedAt
+                Log.d(TAG, "zenkai_watch_access recuperada de disco len=${saved.length}")
+            }
+        }
         val cookie = watchCookie?.takeIf { now - watchCookieAt < 30 * 60_000L }
         if (cookie != null) {
             val html = fetchWatchHtml(returnTo, cookie)
@@ -691,8 +703,14 @@ class ZenkaiProvider : MainAPI() {
         val raw = runCatching { CookieManager.getInstance().getCookie("$mainUrl/") }.getOrNull() ?: return
         val value = Regex("(?:^|;\\s*)zenkai_watch_access=([^;]+)").find(raw)?.groupValues?.get(1)
         if (!value.isNullOrBlank()) {
-            watchCookie = "zenkai_watch_access=$value"
-            watchCookieAt = System.currentTimeMillis()
+            val cookie = "zenkai_watch_access=$value"
+            val now = System.currentTimeMillis()
+            watchCookie = cookie
+            watchCookieAt = now
+            runCatching {
+                pluginContext?.getSharedPreferences("zenkai_prefs", Context.MODE_PRIVATE)
+                    ?.edit()?.putString("watch_cookie", cookie)?.putLong("watch_cookie_at", now)?.apply()
+            }
             Log.d(TAG, "zenkai_watch_access guardada len=${value.length}")
         }
     }
@@ -707,47 +725,83 @@ class ZenkaiProvider : MainAPI() {
             val wv = WebView(activity).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                // UA nativo del WebView: Turnstile rechaza UA Windows con client hints Android
+                settings.databaseEnabled = true
+                settings.javaScriptCanOpenWindowsAutomatically = true
+                settings.setSupportMultipleWindows(false)
+                settings.loadWithOverviewMode = true
+                settings.useWideViewPort = true
+
                 setBackgroundColor(0xFF0B0B0F.toInt())
             }
+
+            runCatching {
+                CookieManager.getInstance().apply {
+                    setAcceptCookie(true)
+                    setAcceptThirdPartyCookies(wv, true)
+                }
+            }
+            wv.webChromeClient = WebChromeClient()
             wv.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
-                    if (pageUrl != null && !pageUrl.contains("/watch/verify")) {
-                        view?.evaluateJavascript("document.documentElement.outerHTML") { raw ->
-                            val html = runCatching {
-                                JSONObject("{\"h\":$raw}").getString("h")
-                            }.getOrDefault(raw.orEmpty())
-                            val t = extractTicket(html)
-                            if (t != null) {
+                    Log.d(TAG, "WV page finished url=${pageUrl?.take(100)}")
+                }
+            }
+            val label = android.widget.TextView(activity).apply {
+                text = "Verificación de Zenkai: tocá el recuadro si aparece"
+                setTextColor(0xFFE0E0E0.toInt())
+                setPadding(24, 20, 24, 12)
+                textSize = 13f
+            }
+            holder.addView(label)
+            holder.addView(wv, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            ))
+            val loader = ProgressBar(activity)
+            holder.addView(loader, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = android.view.Gravity.CENTER })
+            val dialog = AlertDialog.Builder(activity)
+                .setTitle("Verificación de Zenkai")
+                .setView(holder)
+                .setCancelable(false)
+                .create()
+            dialog.show()
+            wv.requestFocus()
+            runCatching { wv.loadUrl(url) }
+
+            val diagJs = """JSON.stringify({len:document.documentElement.outerHTML.length,
+                ticket:(document.documentElement.outerHTML.match(/playerTicket[^a-zA-Z0-9_-]{0,12}(ey[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/)||[])[1]||'',
+                widget:!!document.querySelector('input[name="cf-turnstile-response"]'),
+                frames:[...document.querySelectorAll('iframe')].map(f=>f.src.slice(0,110)),
+                txt:(document.body?document.body.innerText:'').slice(0,140)})"""
+            val poller = CoroutineScope(Dispatchers.Main).launch {
+                var ticks = 0
+                while (deferred.isActive && ticks < 38) {
+                    delay(2000L)
+                    ticks++
+                    runCatching {
+                        wv.evaluateJavascript(diagJs) { raw ->
+                            val d = runCatching { JSONObject(raw) }.getOrNull() ?: return@evaluateJavascript
+                            val t = d.optString("ticket")
+                            if (t.isNotBlank()) {
                                 saveWatchCookie()
                                 if (deferred.isActive) deferred.complete(t)
+                            } else if (ticks % 3 == 0) {
+                                Log.d(TAG, "WV diag len=${d.optInt("len")} widget=${d.optBoolean("widget")} frames=${d.optJSONArray("frames")} txt=${d.optString("txt").replace("\n", " ")}")
                             }
                         }
                     }
                 }
             }
-            val loader = ProgressBar(activity)
-            holder.addView(loader, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = android.view.Gravity.CENTER })
-            holder.addView(wv, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-            ))
-            val dialog = AlertDialog.Builder(activity)
-                .setTitle("Verificación de Zenkai")
-                .setMessage("Tocá el recuadro de verificación para cargar los enlaces")
-                .setView(holder)
-                .setCancelable(false)
-                .create()
-            dialog.show()
-            runCatching { wv.loadUrl(url) }
-            val result = withTimeoutOrNull(80_000L) { deferred.await() }
+            val result = withTimeoutOrNull(78_000L) { deferred.await() }
+            poller.cancel()
             runCatching { dialog.dismiss() }
             runCatching {
                 wv.stopLoading()
                 wv.destroy()
             }
+            if (result == null) Log.w(TAG, "Turnstile timeout sin ticket (ver WV diag)")
             result
         }
     }
