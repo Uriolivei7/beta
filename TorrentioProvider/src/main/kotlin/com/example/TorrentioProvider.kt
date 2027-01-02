@@ -76,6 +76,51 @@ class TorrentioProvider : MainAPI() {
 
     data class TioResp(@JsonProperty("streams") val streams: List<TioStream>? = null)
 
+    private val FLAG_CODES = listOf(
+        "\uD83C\uDDF2\uD83C\uDDFD" to "MX", // 🇲🇽 español latino
+        "\uD83C\uDDEA\uD83C\uDDF8" to "ES", // 🇪🇸 castellano
+        "\uD83C\uDDEC\uD83C\uDDE7" to "EN", // 🇬🇧 inglés
+        "\uD83C\uDDEF\uD83C\uDDF5" to "JP", // 🇯🇵 japonés
+        "\uD83C\uDDEB\uD83C\uDDF7" to "FR", // 🇫🇷 francés
+        "\uD83C\uDDE9\uD83C\uDDEA" to "DE", // 🇩🇪 alemán
+        "\uD83C\uDDEE\uD83C\uDDF9" to "IT", // 🇮🇹 italiano
+        "\uD83C\uDDF5\uD83C\uDDF9" to "PT", // 🇵🇹 portugués
+        "\uD83C\uDDF7\uD83C\uDDFA" to "RU", // 🇷🇺 ruso
+        "\uD83C\uDDF8\uD83C\uDDE6" to "SA", // 🇸🇦 árabe
+        "\uD83C\uDDE8\uD83C\uDDF3" to "ZH", // 🇨🇳 chino
+        "\uD83C\uDDEE\uD83C\uDDF3" to "IN", // 🇮🇳 hindi
+        "\uD83C\uDDE7\uD83C\uDDF4" to "KR", // 🇰🇷 coreano
+        "\uD83C\uDDF9\uD83C\uDDF2" to "TR", // 🇹🇷 turco
+        "\uD83C\uDDF3\uD83C\uDDF1" to "PL", // 🇵🇱 polaco
+        "\uD83C\uDDF2\uD83C\uDDF4" to "NL", // 🇳🇱 neerlandés
+        "\uD83C\uDDEA\uD83C\uDDF9" to "SE", // 🇸🇪 sueco
+    )
+
+    private fun langTag(s: TioStream): String {
+        val lines = s.title.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val info = lines.lastOrNull { l ->
+            !l.startsWith("\uD83D\uDC64") && !l.contains("\uD83D\uDCBE") &&
+            (l.contains("Sub", true) || l.contains("Dub", true) || l.contains("Audio", true) ||
+                FLAG_CODES.any { l.contains(it.first) })
+        } ?: return ""
+        val isAud = info.contains("Dubbed", true) || info.contains("Multi Audio", true) ||
+            info.contains("Dual Audio", true)
+        val codes = FLAG_CODES.filter { info.contains(it.first) }.map { it.second }
+
+        val isSub = info.contains("Multi Subs", true) || info.contains("Subtitles", true) ||
+            (codes.isNotEmpty() && !isAud)
+        val prefix = when {
+            isSub && isAud -> "AUD+SUB"
+            isSub -> "SUB"
+            isAud -> "AUD"
+            else -> return ""
+        }
+        if (codes.isEmpty()) {
+            return if (info.contains("Dual Audio", true)) "[AUD:Dual]" else "[$prefix]"
+        }
+        return "[$prefix:${codes.joinToString("/")}]"
+    }
+
     data class TioLoad(
         val imdb: String? = null,
         val season: Int? = null,
@@ -264,6 +309,8 @@ class TorrentioProvider : MainAPI() {
                 if (seeds != null) label += " 👤$seeds"
                 if (size != null) label += " $size"
                 if ((s.fileIdx ?: 0) != 0) label += " [${s.fileIdx}]"
+                val tags = langTag(s)
+                if (tags.isNotBlank()) label += " $tags"
                 callback(newExtractorLink("Torrentio", label, magnet) {
                     this.quality = getQualityFromName(if (q.isNotBlank()) q else null)
                 })

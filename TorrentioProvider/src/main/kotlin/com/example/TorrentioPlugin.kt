@@ -9,7 +9,7 @@ import com.lagradost.cloudstream3.MainAPI
 @CloudstreamPlugin
 class TorrentioPlugin : Plugin() {
     override fun load(context: Context) {
-        Log.i("Torrentio", "BUILD v2 cargado - trackers anime completos + timeouts en segundos")
+        Log.i("Torrentio", "BUILD v3 cargado - tag de audio/subs en enlaces + trackers completos")
         registerMainAPI(TorrentioProvider())
     }
 }
