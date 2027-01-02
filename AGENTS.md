@@ -7772,3 +7772,14 @@ Danimados v22 / SeriesKao v47 / SoloLatino v55
 - **Pendiente en dispositivo**: instalar v14 y reproducir. Buscar `adb logcat -s AniPmAssProxy:V CS3ExoPlayer:V`:
   - Si sale `fetch code=200 ... subs=true` + `servido ... ass=true` → ASS nativo activo, selector `[Erai-raws] Spanish (Latin America)` con posiciones/colores.
   - Si sale `fetch fallo ... -> origen intacto` → reproduce igual que v12 sin ASS; el log dirá el motivo exacto (`code`, excepción) para ajustar.
+
+### AniPm v15 — causa exacta del 404: URIs relativas de audio resueltas contra localhost (2 Ene 2027)
+
+- **Log de v14 en dispositivo**: `loadOnlinePlayer ... url=http://127.0.0.1:17877/master.m3u8?k=m1`, `setActiveSubtitles 29`, `duration=1439976` → **el proxy sí sirvió el máster reescrito**, y ~3,6 s después `playerError: InvalidResponseCodeException: Response code: 404` en `ParsingLoadable.load` (carga de playlist, no de segmento).
+- **Causa raíz**: el máster reescrito tenía `#EXT-X-MEDIA:TYPE=AUDIO,...,URI="a/.../index.m3u8"` **relativas**; v14 solo convertía a absolutas las **líneas sin `#`** (variantes), pero no los atributos `URI="..."` dentro de las líneas `#EXT-X-MEDIA`. ExoPlayer resolvió esas URIs contra la URL del máster (`http://127.0.0.1:17877/master.m3u8?k=m1`) → las pidió al proxy local → **404** → 2004.
+- **Fix v15 (`AniPmAssProxy.kt`)**:
+  1. `rewriteMaster` resuelve **TODA `URI="..."` relativa** (tanto de `#EXT-X-MEDIA:TYPE=AUDIO`/`SUBTITLES` como de líneas de variante) contra `origin` (`beta.cno.to`) antes de cualquier reescritura → ninguna URI queda apuntando a localhost.
+  2. Para las pistas `Erai-raws`, **prueba HEAD/GET `original.ass` en paralelo** (pool 4 hilos, latch 12 s, máx 12 candidatos) y **solo reemplaza la URI si responde 200**; si no, conserva la playlist `sub.vtt` original ya absuelta. NAME recibe `[Erai-raws]` igualmente.
+  3. Log `AniPmAssProxy: rewrite audio/variants ok, ass aplicados=N de M`.
+- **Estado**: `prebuilt/AniPmProvider.cs3` **244697 B**, `manifest.json` v15, DEX `checksum=A11F09FA` / `signature=fba51b8a628099348e51895ee4b81049fdc62346` verificados; `plugins.json` AniPm v15 / `fileSize: 244697`. Sin `getVideoInterceptor`. **No compilado con Gradle por regla del repo.**
+- **Pendiente en dispositivo**: instalar v15 y reproducir el enlace multiaudio. Esperado: sin 404/2004, `Rendered first frame`, selector `[Erai-raws] Spanish (Latin America)` con posiciones y estilo ASS. Si aparece `ass aplicados=0 de M`, los `.ass` no responden desde esa red pero el video sigue reproduciendo con `sub.vtt` (fail-open).
