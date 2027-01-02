@@ -1266,6 +1266,21 @@ Mhdflix/PoseidonHD/Gnula/Plushd/Monoschinos.
 - Plugin empaquetado: `:TorrentioProvider:make` â†’ `TorrentioProvider/build/TorrentioProvider.cs3` (29631 bytes)
 - â¸ï¸ **Pendiente**: push a `master` (el bot lo publica en `builds`), instalar y probar bÃºsqueda â†’ detalle â†’ link magnet â†’ reproducciÃ³n.
 
+### Attack on Titan S1E1 / Erai-raws â€” trackers recortados + timeouts en segundos (1 Ene 2027 v2)
+- **Reporte del usuario**: en Stremio el enlace `Erai-raws` de Attack on Titan T1E1 reproduce con subtÃ­tulos; en el plugin CloudStream da error remoto timeout.
+- **Verificado en vivo (PC)**:
+  - IMDb correcto = **`tt2560140`** (`v3-cinemeta.strem.io/catalog/series/top/search=attack%20on%20titan.json`).
+  - `torrentio.strem.fun/qualityfilter=cam,scr|sort=seeders/stream/series/tt2560140:1:1.json` devuelve **288 streams** con UA `okhttp/4.12.0` (el de NiceHttp; con `python-requests` sÃ­ da 403 CF). `opensubtitles-v3.strem.io` devuelve 32 KB de subs (eng/spa).
+  - El `Erai-raws` 1080p (`38e5619d12580279703b85c3a54bf2e7461dbeb7`, `fileIdx=0`, 28 seeders, 1.38 GB, `[Erai-raws] Shingeki no Kyojin - 01 [1080p][Multiple Subtitle][C46791CC].mkv`, sub SPA-LA/ENG/POR-BR embebidos) estÃ¡ en **posiciÃ³n 31** â†’ sÃ­ entra en `streams.take(50)` y el plugin sÃ­ lo emite.
+  - **Causa raÃ­z**: Torrentio entrega **26 trackers** para ese release, con los de Nyaa/anime al final (`nyaa.tracker.wf`, `t.nyaatracker.com`, `anidex.moe`, `tracker.anirena.com`, `tracker.uw0.xyz`, `share.camoe.cn`), que son los que tienen peers para Erai-raws. El cÃ³digo v1 hacia `(perStream + global).distinct().take(15)` â†’ **cortaba los Ãºltimos 11, eliminando todos los trackers de Nyaa**, mientras Stremio usa los 26 + DHT. agravante: `timeout = 30000L`/`15000L` en NiceHttp son **segundos**, no ms (regla del repo), asÃ­ que un endpoint lento colgaba hasta el kill de 120 s.
+- **Fix v2 (`TorrentioProvider.kt`)**:
+  1. Timeouts a **segundos**: `15L` (Cinemeta/OpenSubs/trackers) y `30L` (Torrentio streams).
+  2. **Priorizar trackers anime/Nyaa** (`nyaa`, `anidex`, `anirena`, `uw0.xyz`, `camoe.cn`, `dler`) al frente y conservar hasta **30 trackers** por magnet en vez de 15, sin descartar los del stream.
+  3. Logs compactos: `loadLinks HTTP=<code> len=<n> torrents=<N>`, `loadLinks Erai-raws idx=... hash=... trackers=...`, `loadLinks FIN emitidos=N de=M`.
+  4. Bytecode verificado del player: `CS3IPlayer.loadTorrent` â†’ `Torrent.transformLink` â†’ `add(magnet)` sobre `torrServer` (libtorrent Go local), `&index=` se ignora (no afecta a Erai-raws, `fileIdx=0`). Nota UX: la primera vez que se reproduced un magnet, CloudStream muestra el dialog `play_torrent_button` de confirmaciÃ³n.
+- Versiones **2** (`build.gradle.kts` + `plugins.json`, `fileSize` 33290 pendiente), huella `BUILD v2 cargado - trackers anime completos + timeouts en segundos`, compilaciÃ³n Kotlin aislada **0 errores**. **No compilado con Gradle por regla del repo.** Comando: `.\\gradlew.bat :TorrentioProvider:make --console=plain -q`.
+- **Pendiente en dispositivo**: instalar v2 y reproducir `Erai-raws` en Attack on Titan T1E1; esperado `loadLinks HTTP=200 ... torrents=288`, `Erai-raws idx=0 ... trackers=26`, `FIN emitidos=50`. Si aun asÃ­ da timeout al cargar el torrent, capturar `adb logcat -s Torrentio:V Torrent:V CS3ExoPlayer:V playerError` para ver si `torrServer` no encuentra peers (red/UDP) o el error es del reproductor.
+
 ### Enfoques adoptados de yuzono/anime-extensions (04 Sep 2026)
 - **Config inline en la URL**: `qualityfilter=cam,scr|sort=seeders/stream/...` â€” filtrado server-side (verificado: ordena por ðŸ‘¤ desc, sin CAM/SCR). Evita settings UI en v1.
 - **`&index={fileIdx}` en el magnet**: selecciona archivo en packs multi-archivo (inofensivo si el reproductor lo ignora).

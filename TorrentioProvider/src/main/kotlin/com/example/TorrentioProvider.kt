@@ -108,7 +108,7 @@ class TorrentioProvider : MainAPI() {
         ).amap { (name, pair) ->
             val (url, type) = pair
             try {
-                val items = parseJson<CineCatalog>(app.get(url, timeout = 15000L).text)
+                val items = parseJson<CineCatalog>(app.get(url, timeout = 15L).text)
                     ?.metas?.mapNotNull { metaToSearch(it, type) } ?: emptyList()
                 Log.d("Torrentio", "mainPage $name: ${items.size}")
                 HomePageList(name, items)
@@ -128,7 +128,7 @@ class TorrentioProvider : MainAPI() {
             "$CINEMETA/catalog/series/top/search=$q.json" to TvType.TvSeries,
         ).amap { (url, type) ->
             try {
-                parseJson<CineCatalog>(app.get(url, timeout = 15000L).text)
+                parseJson<CineCatalog>(app.get(url, timeout = 15L).text)
                     ?.metas?.mapNotNull { metaToSearch(it, type) } ?: emptyList()
             } catch (e: Exception) {
                 Log.w("Torrentio", "search error: ${e.message}")
@@ -139,7 +139,7 @@ class TorrentioProvider : MainAPI() {
 
     override suspend fun load(url: String): LoadResponse? {
         return try {
-            val res = parseJson<CineMetaResp>(app.get(url, timeout = 15000L).text)?.meta
+            val res = parseJson<CineMetaResp>(app.get(url, timeout = 15L).text)?.meta
                 ?: return null
             val title = res.name ?: return null
             val imdb = res.id?.takeIf { it.startsWith("tt") } ?: res.id
@@ -183,7 +183,7 @@ class TorrentioProvider : MainAPI() {
         val now = System.currentTimeMillis()
         cachedTrackers?.let { if (now - cachedTrackersAt < TRACKERS_TTL_MS) return it }
         return try {
-            val list = app.get(TRACKERS_URL, timeout = 15000L).text
+            val list = app.get(TRACKERS_URL, timeout = 15L).text
                 .lineSequence().map { it.trim() }
                 .filter { it.isNotEmpty() && !it.startsWith("#") }
                 .take(20).toList()
@@ -214,9 +214,10 @@ class TorrentioProvider : MainAPI() {
                 "$mainUrl/$TIO_CONFIG/stream/series/$imdb:${ld.season}:${ld.episode}.json"
             }
             Log.d("Torrentio", "loadLinks: $streamUrl")
-            val streams = parseJson<TioResp>(app.get(streamUrl, timeout = 30000L).text)
+            val resp = app.get(streamUrl, timeout = 30L)
+            val streams = parseJson<TioResp>(resp.text)
                 ?.streams?.filter { !it.infoHash.isNullOrBlank() } ?: emptyList()
-            Log.d("Torrentio", "loadLinks: ${streams.size} torrents")
+            Log.d("Torrentio", "loadLinks HTTP=${resp.code} len=${resp.text.length} torrents=${streams.size}")
             if (streams.isEmpty()) return false
             val globalTrackers = getTrackers()
             var count = 0
@@ -226,7 +227,19 @@ class TorrentioProvider : MainAPI() {
                     ?.filter { it.startsWith("tracker:") }
                     ?.map { it.removePrefix("tracker:") }
                     ?.filter { it.isNotBlank() } ?: emptyList()
-                val trackers = (perStream + globalTrackers).distinct().take(15)
+
+                val isAnimeTracker = { t: String ->
+                    listOf("nyaa", "anidex", "anirena", "uw0.xyz", "camoe.cn", "dler").any {
+                        t.contains(it, ignoreCase = true)
+                    }
+                }
+                val animeTrackers = perStream.filter(isAnimeTracker)
+                val otherTrackers = perStream.filterNot(isAnimeTracker)
+                val trackers = (animeTrackers + otherTrackers + globalTrackers).distinct().take(30)
+                val fn = s.behaviorHints?.filename.orEmpty()
+                if (fn.contains("erai", ignoreCase = true)) {
+                    Log.d("Torrentio", "loadLinks Erai-raws idx=${s.fileIdx} hash=${hash.take(12)} trackers=${trackers.size}")
+                }
                 val magnet = buildString {
                     append("magnet:?xt=urn:btih:").append(hash)
                     s.behaviorHints?.filename?.takeIf { it.isNotBlank() }?.let {
@@ -263,7 +276,7 @@ class TorrentioProvider : MainAPI() {
                 } else {
                     "$OPENSUBS/subtitles/series/$imdb:${ld.season}:${ld.episode}.json"
                 }
-                val subs = parseJson<OsResp>(app.get(subUrl, timeout = 15000L).text)
+                val subs = parseJson<OsResp>(app.get(subUrl, timeout = 15L).text)
                     ?.subtitles?.filter { !it.url.isNullOrBlank() } ?: emptyList()
                 val wanted = subs.filter { it.lang in setOf("spa", "esp", "eng") }
                     .sortedBy { if (it.lang == "eng") 1 else 0 }.take(6)
@@ -280,6 +293,7 @@ class TorrentioProvider : MainAPI() {
             } catch (e: Exception) {
                 Log.w("Torrentio", "subs error: ${e.message}")
             }
+            Log.d("Torrentio", "loadLinks FIN emitidos=$count de=${streams.size}")
             count > 0
         } catch (e: Exception) {
             Log.e("Torrentio", "loadLinks error: ${e.message}")

@@ -268,7 +268,7 @@ class ByseNewExtractor {
             return it.code to it.body?.string().orEmpty()
         }
     }
-    
+
     private var authProfile = 0
 
     private fun postAuth(url: String, body: String, contentType: String, origin: String): String {
